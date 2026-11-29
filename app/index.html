@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>松涛園 レベニューコントロール</title>
+<script src="vendor/chart.umd.min.js"></script>
+<style>
+:root{
+  --bg:#f6f5f2; --panel:#fff; --ink:#1f2328; --muted:#6b7078; --line:#e3e1dc;
+  --accent:#1f6f8b; --up:#c0392b; --down:#2471a3; --ok:#2e8b57; --warn:#d68910;
+  --h0:#f4f7fa; --h1:#d6e6f0; --h2:#a9cde2; --h3:#6fa9cb; --h4:#3a7fae; --h5:#1d5a85;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#16181b; --panel:#1f2226; --ink:#e7e9ec; --muted:#9aa0a8; --line:#33373d;
+    --accent:#5db3d1; --up:#e57368; --down:#6aaee0; --ok:#5cc28a; --warn:#f0b24a;
+    --h0:#1f2226; --h1:#20384a; --h2:#245272; --h3:#2b6b96; --h4:#3a86ba; --h5:#5aa5d6;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#16181b; --panel:#1f2226; --ink:#e7e9ec; --muted:#9aa0a8; --line:#33373d;
+  --accent:#5db3d1; --up:#e57368; --down:#6aaee0; --ok:#5cc28a; --warn:#f0b24a;
+  --h0:#1f2226; --h1:#20384a; --h2:#245272; --h3:#2b6b96; --h4:#3a86ba; --h5:#5aa5d6;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;font-size:14px;line-height:1.5}
+header{background:var(--panel);border-bottom:1px solid var(--line);padding:12px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+header h1{font-size:17px;margin:0;font-weight:700}
+header .sub{color:var(--muted);font-size:12px}
+nav{display:flex;flex-wrap:wrap;gap:4px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+nav button{border:1px solid var(--line);background:transparent;color:var(--ink);padding:6px 12px;border-radius:6px;cursor:pointer;font-size:13px}
+nav button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+main{padding:16px;max-width:1280px;margin:0 auto}
+section{display:none}
+section.on{display:block}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.panel h2{font-size:15px;margin:0 0 12px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kpi .l{color:var(--muted);font-size:12px}
+.kpi .v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.kpi .s{color:var(--muted);font-size:12px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:right;white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:12px;background:var(--panel);position:sticky;top:0}
+td.l,th.l{text-align:left}
+.scroll{overflow-x:auto}
+select,input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+input[type=number]{width:90px}
+.btn{border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:6px;padding:6px 14px;cursor:pointer;font:inherit}
+.btn.ghost{background:transparent;color:var(--accent)}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:28px;text-align:center;color:var(--muted);cursor:pointer}
+.drop.hover{border-color:var(--accent);color:var(--accent)}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600}
+.tag.up{background:color-mix(in srgb,var(--up) 15%,transparent);color:var(--up)}
+.tag.down{background:color-mix(in srgb,var(--down) 15%,transparent);color:var(--down)}
+.tag.keep{background:color-mix(in srgb,var(--muted) 15%,transparent);color:var(--muted)}
+.pos{color:var(--up)} .neg{color:var(--down)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.cal .hd{text-align:center;color:var(--muted);font-size:12px;padding:4px 0}
+.cal .c{border:1px solid var(--line);border-radius:6px;padding:6px;min-height:86px;font-size:12px;font-variant-numeric:tabular-nums}
+.cal .c .d{font-weight:700}
+.cal .c .d.hol,.cal .c .d.sun{color:var(--up)} .cal .c .d.sat{color:var(--down)}
+.cal .c .occ{font-size:16px;font-weight:700}
+.cal .c.empty{border:none}
+.legend{display:flex;gap:4px;align-items:center;font-size:12px;color:var(--muted)}
+.legend span{width:22px;height:12px;border-radius:2px;display:inline-block}
+.chartbox{position:relative;height:300px}
+.files li{margin:2px 0}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;min-width:80px}
+.bar i{display:block;height:100%;background:var(--accent)}
+@media (max-width:640px){
+  .cal .c{min-height:70px;padding:3px;font-size:10px}
+  .cal .c .occ{font-size:13px}
+  .kpi .v{font-size:18px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>松涛園 レベニューコントロール</h1>
+    <div class="sub">わんちゃんと泊まる温泉宿 ／ TL-リンカーン統計CSV対応</div>
+  </div>
+  <div class="row" style="margin-left:auto">
+    <label class="small muted">対象月 <select id="monthSel"></select></label>
+  </div>
+</header>
+<nav id="nav">
+  <button data-s="import" class="on">データ取込</button>
+  <button data-s="summary">概要</button>
+  <button data-s="calendar">日別カレンダー</button>
+  <button data-s="rooms">室タイプ別</button>
+  <button data-s="channels">販路別</button>
+  <button data-s="pace">ペース分析</button>
+  <button data-s="reco">料金推奨</button>
+  <button data-s="settings">設定</button>
+</nav>
+<main>
+
+<!-- 取込 -->
+<section id="s-import" class="on">
+  <div class="panel">
+    <h2>TL-リンカーンのCSVを読み込む</h2>
+    <div id="drop" class="drop">ここにCSVをドラッグ＆ドロップ（複数可）<br><span class="small">またはクリックしてファイルを選択</span></div>
+    <input id="file" type="file" accept=".csv" multiple hidden>
+    <p class="small muted">対応形式：統計表示画面の「ブッキングカーブ（販売先別）」「ブッキングカーブ（単価別）」「室タイプ別分析」。月ごとに何回取り込んでも、同じ日・同じ販路のデータは上書きされます。データはこのブラウザ内だけに保存され、外部には送信されません。</p>
+    <div id="importLog" class="small"></div>
+  </div>
+  <div class="panel">
+    <h2>取込済みデータ</h2>
+    <div id="dataStatus" class="small"></div>
+  </div>
+</section>
+
+<!-- 概要 -->
+<section id="s-summary">
+  <div class="kpis" id="kpis"></div>
+  <div class="panel"><h2>日別 販売室数と稼働率</h2><div class="chartbox"><canvas id="chDaily"></canvas></div></div>
+  <div class="panel"><h2>自社平均単価 vs 皆生エリア平均単価（1人あたり）</h2><div class="chartbox"><canvas id="chPrice"></canvas></div></div>
+</section>
+
+<!-- カレンダー -->
+<section id="s-calendar">
+  <div class="panel">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h2 style="margin:0">日別カレンダー</h2>
+      <div class="legend">稼働率 <span style="background:var(--h0);border:1px solid var(--line)"></span>0% <span style="background:var(--h1)"></span><span style="background:var(--h2)"></span><span style="background:var(--h3)"></span><span style="background:var(--h4)"></span><span style="background:var(--h5)"></span>100%</div>
+    </div>
+    <div id="cal" class="cal"></div>
+    <p class="small muted">各マス：販売室数／総室数、稼働率、自社の1人単価（エリア平均との差）。祝日・休前日はアプリ内の祝日表で判定しています。</p>
+  </div>
+</section>
+
+<!-- 室タイプ -->
+<section id="s-rooms">
+  <div class="panel"><h2>室タイプ別 実績（対象月）</h2><div class="scroll"><table id="tblRooms"></table></div>
+    <p class="small muted">稼働率＝販売室泊数 ÷（室数 × 月の日数）。予約取消は含みません。</p></div>
+  <div class="panel"><h2>室タイプ別 稼働率</h2><div class="chartbox"><canvas id="chRooms"></canvas></div></div>
+  <div class="panel"><h2>室タイプ × 販路（販売室泊数）</h2><div class="scroll"><table id="tblMatrix"></table></div></div>
+  <div class="panel"><h2>プラン別（売上順）</h2><div class="scroll"><table id="tblPlans"></table></div></div>
+</section>
+
+<!-- 販路 -->
+<section id="s-channels">
+  <div class="panel"><h2>販路別 実績（対象月）</h2><div class="scroll"><table id="tblCh"></table></div>
+    <p class="small muted">室タイプ別分析CSVがある月は売上・単価まで、ない月はブッキングカーブの室数のみ表示します。</p></div>
+  <div class="panel"><h2>販路構成（販売室泊数）</h2><div class="chartbox"><canvas id="chCh"></canvas></div></div>
+</section>
+
+<!-- ペース -->
+<section id="s-pace">
+  <div class="panel">
+    <h2>標準ブッキングカーブ（最終販売室数に対して、何日前に何％埋まっていたか）</h2>
+    <div class="row small" style="margin-bottom:8px">
+      <label>集計範囲 <select id="paceRange"><option value="all">取込済みの全期間</option><option value="month">対象月のみ</option></select></label>
+    </div>
+    <div class="chartbox"><canvas id="chPace"></canvas></div>
+    <div class="scroll" style="margin-top:12px"><table id="tblPace"></table></div>
+    <p class="small muted">日の区分：「休前日」＝土曜・祝前日、「金曜」、「平日」＝日〜木（祝前日を除く）。この比率を使って、先の日付の最終室数を予測します。</p>
+  </div>
+  <div class="panel">
+    <h2>対象月の日別ピックアップ</h2>
+    <div class="scroll"><table id="tblPick"></table></div>
+  </div>
+</section>
+
+<!-- 推奨 -->
+<section id="s-reco">
+  <div class="panel">
+    <h2>料金推奨</h2>
+    <p class="small muted" id="recoNote"></p>
+    <div class="scroll"><table id="tblReco"></table></div>
+  </div>
+  <div class="panel">
+    <h2>室タイプ別の推奨（対象月の稼働率から）</h2>
+    <div class="scroll"><table id="tblRecoRoom"></table></div>
+  </div>
+</section>
+
+<!-- 設定 -->
+<section id="s-settings">
+  <div class="panel">
+    <h2>客室在庫</h2>
+    <div class="scroll"><table id="tblInv"></table></div>
+    <div class="row" style="margin-top:8px"><button class="btn ghost" id="addRoom">室タイプを追加</button><span class="small muted">室タイプ名はTL-リンカーンの「室タイプ名」と同じにしてください。</span></div>
+  </div>
+  <div class="panel">
+    <h2>推奨ルール</h2>
+    <table id="tblRules" style="width:auto"></table>
+    <div class="row" style="margin-top:8px"><button class="btn" id="saveRules">保存</button></div>
+  </div>
+  <div class="panel">
+    <h2>データ管理</h2>
+    <div class="row">
+      <button class="btn ghost" id="exportJson">データをファイルに保存</button>
+      <label class="btn ghost">保存ファイルを読み込む<input type="file" id="importJson" accept=".json" hidden></label>
+      <button class="btn ghost" id="clearData" style="border-color:var(--up);color:var(--up)">取込データを全て削除</button>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+"use strict";
+/* ========== 定数 ========== */
+const BUCKETS = ["当日","前日","2日前","3日前","4日前","5日前","6日前","7～13日前","14～20日前","21～27日前","28～55日前","56～111日前","112日以上前"];
+const BUCKET_DAYS = [0,1,2,3,4,5,6,7,14,21,28,56,112]; // 各区分の開始日数
+const DEFAULT_INV = [
+  {name:"特別室（洋室）",rooms:1},
+  {name:"特別室（和室）",rooms:1},
+  {name:"和洋室",rooms:1,note:"デラックス和洋室"},
+  {name:"スタンダード和室",rooms:23},
+  {name:"和室シングル",rooms:1},
+  {name:"エコノミー和室",rooms:8},
+];
+const DEFAULT_RULES = {highOcc:85, lowOcc:45, lowLead:14, roomHigh:85, roomLow:40, areaGap:0};
+// 日本の祝日（振替休日を含む） 2024〜2027
+const HOLIDAYS = new Set([
+ "2024-01-01","2024-01-08","2024-02-11","2024-02-12","2024-02-23","2024-03-20","2024-04-29","2024-05-03","2024-05-04","2024-05-05","2024-05-06","2024-07-15","2024-08-11","2024-08-12","2024-09-16","2024-09-22","2024-09-23","2024-10-14","2024-11-03","2024-11-04","2024-11-23",
+ "2025-01-01","2025-01-13","2025-02-11","2025-02-23","2025-02-24","2025-03-20","2025-04-29","2025-05-03","2025-05-04","2025-05-05","2025-05-06","2025-07-21","2025-08-11","2025-09-15","2025-09-23","2025-10-13","2025-11-03","2025-11-23","2025-11-24",
+ "2026-01-01","2026-01-12","2026-02-11","2026-02-23","2026-03-20","2026-04-29","2026-05-03","2026-05-04","2026-05-05","2026-05-06","2026-07-20","2026-08-11","2026-09-21","2026-09-22","2026-09-23","2026-10-12","2026-11-03","2026-11-23",
+ "2027-01-01","2027-01-11","2027-02-11","2027-02-23","2027-03-21","2027-03-22","2027-04-29","2027-05-03","2027-05-04","2027-05-05","2027-07-19","2027-08-11","2027-09-20","2027-09-23","2027-10-11","2027-11-03","2027-11-23"
+]);
+const DOW = ["日","月","火","水","木","金","土"];
+
+/* ========== 保存 ========== */
+const store = {
+  get(k,def){ try{ const v = localStorage.getItem("shotoen_rm_"+k); return v? JSON.parse(v): def; }catch(e){ return def; } },
+  set(k,v){ try{ localStorage.setItem("shotoen_rm_"+k, JSON.stringify(v)); return true; }catch(e){ return false; } }
+};
+let DB = store.get("db", {curveCh:{}, curvePrice:{}, roomType:{}});
+// curveCh[date][channelName] = {code, b:[13]} ; channel "合計" = 合計
+// curvePrice[date] = {bands:{label:[13]}, own:[13], area:[13]}
+// roomType[key] = {period, daily, typeCode, typeName, chCode, chName, planCode, planName, rooms, people, sales}
+let INV = store.get("inv", DEFAULT_INV);
+let RULES = Object.assign({}, DEFAULT_RULES, store.get("rules", {}));
+const saveDB = () => store.set("db", DB);
+
+/* ========== ユーティリティ ========== */
+const $ = s => document.querySelector(s);
+const num = s => { if(s==null) return 0; const v = parseFloat(String(s).replace(/[,\s円]/g,"")); return isNaN(v)?0:v; };
+const yen = v => Math.round(v).toLocaleString("ja-JP");
+const pct = v => isFinite(v)? (v*100).toFixed(1)+"%" : "-";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const totalRooms = () => INV.reduce((a,r)=>a+(+r.rooms||0),0);
+function parseDate(s){ const m = String(s).match(/(\d{4})[.\/-](\d{1,2})[.\/-](\d{1,2})/); return m? `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}` : null; }
+function dObj(iso){ const [y,m,d]=iso.split("-").map(Number); return new Date(y,m-1,d); }
+function isoOf(dt){ return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,"0")}-${String(dt.getDate()).padStart(2,"0")}`; }
+function addDays(iso,n){ const d=dObj(iso); d.setDate(d.getDate()+n); return isoOf(d); }
+function daysInMonth(ym){ const [y,m]=ym.split("-").map(Number); return new Date(y,m,0).getDate(); }
+function dayType(iso){ // 休前日 / 金曜 / 平日
+  const dow = dObj(iso).getDay();
+  const next = addDays(iso,1);
+  if(dow===6 || HOLIDAYS.has(next)) return "休前日";
+  if(dow===5) return "金曜";
+  return "平日";
+}
+function todayIso(){ return isoOf(new Date()); }
+
+/* CSVパーサ（ダブルクォート対応） */
+function parseCSV(text){
+  const rows=[]; let row=[], f="", q=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(q){ if(c==='"'){ if(text[i+1]==='"'){ f+='"'; i++; } else q=false; } else f+=c; }
+    else if(c==='"') q=true;
+    else if(c===','){ row.push(f); f=""; }
+    else if(c==='\n'){ row.push(f); rows.push(row); row=[]; f=""; }
+    else if(c!=='\r') f+=c;
+  }
+  if(f!=="" || row.length){ row.push(f); rows.push(row); }
+  return rows.filter(r=>r.length>1 || (r[0]||"").trim()!=="");
+}
+function decode(buf){
+  const u8 = new Uint8Array(buf);
+  try{ return new TextDecoder("utf-8",{fatal:true}).decode(u8).replace(/^﻿/,""); }
+  catch(e){ return new TextDecoder("shift_jis").decode(u8); }
+}
+
+/* ========== 取込 ========== */
+function importText(text, fname){
+  const rows = parseCSV(text);
+  if(rows.length<3) return `${fname}：データがありません`;
+  const title = rows[0][0]||"";
+  const head = rows[1];
+  if(title.includes("ブッキングカーブ") && head[1]==="販売先コード"){
+    let n=0;
+    for(const r of rows.slice(2)){
+      const d=parseDate(r[0]); if(!d) continue;
+      const name = (r[2]||"").trim();
+      (DB.curveCh[d] ||= {})[name] = {code:r[1], b:r.slice(3,16).map(num)};
+      n++;
+    }
+    return `${fname}：ブッキングカーブ（販売先別） ${n}行を取り込みました`;
+  }
+  if(title.includes("ブッキングカーブ") && head[1]==="価格帯"){
+    let n=0;
+    for(const r of rows.slice(2)){
+      const d=parseDate(r[0]); if(!d) continue;
+      const o = DB.curvePrice[d] ||= {bands:{}};
+      const lab=(r[1]||"").trim(), vals=r.slice(2,15).map(num);
+      if(lab.startsWith("自社平均")) o.own=vals;
+      else if(lab.startsWith("エリア平均")) o.area=vals;
+      else o.bands[lab]=vals;
+      n++;
+    }
+    return `${fname}：ブッキングカーブ（単価別） ${n}行を取り込みました`;
+  }
+  if(title.includes("室タイプ別分析")){
+    const idx = k => head.indexOf(k);
+    const iRooms = idx("販売室数　合計")>=0? idx("販売室数　合計") : head.findIndex(h=>h.startsWith("販売室数")&&h.includes("合計"));
+    let iSales = idx("料金合計"); if(iSales<0) iSales = idx("売上合計"); if(iSales<0) iSales = head.length-1;
+    const iPeople = idx("人数合計");
+    let n=0;
+    for(const r of rows.slice(2)){
+      const p = (r[0]||"").trim(); if(!/^\d{6,8}$/.test(p.replace(/[\/.-]/g,""))) continue;
+      const raw = p.replace(/[\/.-]/g,"");
+      const daily = raw.length===8;
+      const period = daily? `${raw.slice(0,4)}-${raw.slice(4,6)}-${raw.slice(6,8)}` : `${raw.slice(0,4)}-${raw.slice(4,6)}`;
+      const rec = {period, daily, typeCode:r[1], typeName:(r[2]||"").trim(), chCode:r[3], chName:(r[4]||"").trim(),
+        planCode:r[5], planName:(r[6]||"").trim().replace(/\?$/,""), rooms:num(r[iRooms]), people:num(r[iPeople]), sales:num(r[iSales])};
+      DB.roomType[[period,rec.typeCode,rec.chCode,rec.planCode].join("|")] = rec;
+      n++;
+    }
+    return `${fname}：室タイプ別分析 ${n}行を取り込みました`;
+  }
+  if(title.includes("単価別予約分析")) return `${fname}：単価別予約分析は「ブッキングカーブ（単価別）」と同じ内容のため、取り込みは不要です（スキップ）`;
+  return `${fname}：対応していない形式です（${esc(title)}）`;
+}
+async function handleFiles(files){
+  const log=[];
+  for(const f of files){
+    try{ log.push(importText(decode(await f.arrayBuffer()), f.name)); }
+    catch(e){ log.push(`${f.name}：読み込みエラー ${e.message}`); }
+  }
+  const ok = saveDB();
+  if(!ok) log.push("※ブラウザへの保存に失敗しました。この画面を閉じるとデータが消えます。「データをファイルに保存」をご利用ください。");
+  $("#importLog").innerHTML = log.map(l=>`<div>・${esc(l)}</div>`).join("");
+  refreshAll(true);
+}
+
+/* ========== 集計 ========== */
+function months(){
+  const s=new Set();
+  Object.keys(DB.curveCh).forEach(d=>s.add(d.slice(0,7)));
+  Object.keys(DB.curvePrice).forEach(d=>s.add(d.slice(0,7)));
+  Object.values(DB.roomType).forEach(r=>s.add(r.period.slice(0,7)));
+  return [...s].sort();
+}
+function datesOfMonth(ym){ const n=daysInMonth(ym); return Array.from({length:n},(_,i)=>`${ym}-${String(i+1).padStart(2,"0")}`); }
+function sold(d){ const c=DB.curveCh[d]; if(!c) return null; if(c["合計"]) return c["合計"].b[0]; return Object.values(c).reduce((a,x)=>a+x.b[0],0); }
+function curveTotal(d){ const c=DB.curveCh[d]; if(!c) return null; if(c["合計"]) return c["合計"].b; const t=Array(13).fill(0); Object.values(c).forEach(x=>x.b.forEach((v,i)=>t[i]+=v)); return t; }
+function roomRows(ym){ return Object.values(DB.roomType).filter(r=>r.period.slice(0,7)===ym); }
+function bucketForLead(lead){ let k=0; BUCKET_DAYS.forEach((d,i)=>{ if(lead>=d) k=i; }); return k; }
+
+// 標準カーブ：区分ごとに Σ(各時点の室数)/Σ(最終室数)
+function paceProfile(range, ym){
+  const today=todayIso();
+  const res={};
+  for(const d of Object.keys(DB.curveCh)){
+    if(d>=today) continue; // 確定済みの日のみ
+    if(range==="month" && d.slice(0,7)!==ym) continue;
+    const t=curveTotal(d); if(!t||t[0]<=0) continue;
+    const g=dayType(d);
+    const o=res[g] ||= {n:0, fin:0, sums:Array(13).fill(0)};
+    o.n++; o.fin+=t[0]; t.forEach((v,i)=>o.sums[i]+=v);
+  }
+  for(const g in res){ res[g].ratio = res[g].sums.map(s=>s/res[g].fin); res[g].avgFinal=res[g].fin/res[g].n; }
+  return res;
+}
+
+/* 推奨判定 */
+function recommend(d){
+  const N=totalRooms(), today=todayIso();
+  const lead = Math.round((dObj(d)-dObj(today))/86400000);
+  const t=curveTotal(d), pr=DB.curvePrice[d];
+  const prof = paceProfile("all");
+  const g=dayType(d);
+  let otb=null, fc=null, basis="";
+  if(t){
+    if(lead<=0){ otb=t[0]; fc=otb; basis="確定"; }
+    else{
+      const k=bucketForLead(lead); otb=t[k];
+      const r=prof[g]?.ratio?.[k];
+      if(r && r>0){ fc=Math.min(N, otb/r); basis=`${BUCKETS[k]}時点の標準比率 ${pct(r)}`; }
+      else { fc=otb; basis="標準カーブ未作成"; }
+    }
+  }
+  const fOcc = fc!=null&&N? fc/N : null;
+  const own = pr?.own?.[0], area = pr?.area?.[0];
+  let act="keep", why=[];
+  if(fOcc!=null){
+    if(fOcc>=RULES.highOcc/100){ act="up"; why.push(`${lead>0?"予測":"実績"}稼働率 ${pct(fOcc)} ≥ ${RULES.highOcc}%`); }
+    else if(fOcc<=RULES.lowOcc/100 && (lead<=0 || lead>=RULES.lowLead)){ act="down"; why.push(`${lead>0?"予測":"実績"}稼働率 ${pct(fOcc)} ≤ ${RULES.lowOcc}%`); }
+    else if(fOcc<=RULES.lowOcc/100 && lead>0 && lead<RULES.lowLead){ act="down"; why.push(`直前（${lead}日前）で予測稼働率 ${pct(fOcc)}。直前割・販促を検討`); }
+  }
+  if(own && area && act==="down" && own-area>5000) why.push(`自社単価がエリアより ${yen(own-area)}円 高い`);
+  if(own && area && act==="up" && own-area<RULES.areaGap) why.push(`自社単価がエリア平均以下（差 ${yen(own-area)}円）`);
+  return {d, lead, g, otb, fc, fOcc, own, area, act, why, basis};
+}
+
+/* ========== 描画 ========== */
+const charts={};
+function chart(id, cfg){ if(typeof Chart==="undefined"){ const el=document.getElementById(id); if(el&&!el.dataset.warned){ el.dataset.warned=1; el.insertAdjacentHTML("afterend",'<p class="small muted">グラフ部品（vendor/chart.umd.min.js）を読み込めませんでした。</p>'); } return; } if(charts[id]) charts[id].destroy(); charts[id]=new Chart(document.getElementById(id), cfg); }
+function css(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function baseOpts(extra={}){
+  if(typeof Chart!=="undefined"){ Chart.defaults.color = css("--muted"); Chart.defaults.borderColor = css("--line");
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily; }
+  return Object.assign({responsive:true, maintainAspectRatio:false, interaction:{mode:"index",intersect:false}, plugins:{legend:{position:"bottom"}}}, extra);
+}
+const SERIES = ["#1f6f8b","#d68910","#2e8b57","#8e44ad","#c0392b","#7f8c8d","#16a085","#b7950b","#5d6d7e"];
+function curMonth(){ return $("#monthSel").value; }
+
+function renderStatus(){
+  const ms=months();
+  const rows = ms.map(m=>{
+    const ds=datesOfMonth(m);
+    const c=ds.filter(d=>DB.curveCh[d]).length, p=ds.filter(d=>DB.curvePrice[d]).length;
+    const rt=roomRows(m); const daily=rt.some(r=>r.daily);
+    return `<tr><td class="l">${m}</td><td>${c? c+"日":"—"}</td><td>${p? p+"日":"—"}</td><td>${rt.length? rt.length+"行"+(daily?"（日単位）":"（月単位）"):"—"}</td></tr>`;
+  }).join("");
+  $("#dataStatus").innerHTML = ms.length? `<div class="scroll"><table><tr><th class="l">月</th><th>ブッキングカーブ（販売先別）</th><th>ブッキングカーブ（単価別）</th><th>室タイプ別分析</th></tr>${rows}</table></div>` : "まだデータがありません。";
+}
+
+function renderSummary(){
+  const ym=curMonth(); if(!ym) return;
+  const ds=datesOfMonth(ym), N=totalRooms(), nd=ds.length;
+  const rt=roomRows(ym);
+  const soldArr=ds.map(sold);
+  const curveSold = soldArr.reduce((a,v)=>a+(v||0),0);
+  const rtRooms = rt.reduce((a,r)=>a+r.rooms,0), rtSales=rt.reduce((a,r)=>a+r.sales,0), rtPeople=rt.reduce((a,r)=>a+r.people,0);
+  const roomsSold = rtRooms || curveSold;
+  const cap=N*nd;
+  const k=[];
+  k.push(["販売室泊数", yen(roomsSold), `総室数 ${N}室 × ${nd}日 = ${yen(cap)}室泊`]);
+  k.push(["稼働率（OCC）", pct(roomsSold/cap), rtRooms? "室タイプ別分析より":"ブッキングカーブより"]);
+  if(rtSales){
+    k.push(["売上", yen(rtSales)+"円", `人数 ${yen(rtPeople)}名`]);
+    k.push(["ADR（1室単価）", yen(rtSales/rtRooms)+"円", `1人単価 ${yen(rtSales/rtPeople)}円`]);
+    k.push(["RevPAR", yen(rtSales/cap)+"円", "売上 ÷ 販売可能室泊数"]);
+  }
+  const own=ds.map(d=>DB.curvePrice[d]?.own?.[0]).filter(Boolean), area=ds.map(d=>DB.curvePrice[d]?.area?.[0]).filter(Boolean);
+  if(own.length&&area.length){ const a=own.reduce((x,y)=>x+y,0)/own.length, b=area.reduce((x,y)=>x+y,0)/area.length;
+    k.push(["自社 vs エリア（1人単価）", (a-b>=0?"+":"")+yen(a-b)+"円", `自社 ${yen(a)} ／ エリア ${yen(b)}`]); }
+  $("#kpis").innerHTML = k.map(([l,v,s])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+  const labels=ds.map(d=>`${+d.slice(8)}(${DOW[dObj(d).getDay()]})`);
+  chart("chDaily",{type:"bar",data:{labels,datasets:[
+    {type:"bar",label:"販売室数",data:soldArr,backgroundColor:ds.map(d=>dayType(d)==="休前日"?css("--accent"):color(css("--accent"),.45)),yAxisID:"y"},
+    {type:"line",label:"稼働率(%)",data:soldArr.map(v=>v==null?null:+(v/N*100).toFixed(1)),borderColor:css("--warn"),backgroundColor:css("--warn"),yAxisID:"y1",tension:.2,pointRadius:2}
+  ]},options:baseOpts({scales:{y:{beginAtZero:true,suggestedMax:N,title:{display:true,text:"室"}},y1:{position:"right",min:0,max:100,grid:{drawOnChartArea:false},title:{display:true,text:"%"}}}})});
+  chart("chPrice",{type:"line",data:{labels,datasets:[
+    {label:"自社平均単価",data:ds.map(d=>DB.curvePrice[d]?.own?.[0]??null),borderColor:css("--accent"),backgroundColor:css("--accent"),tension:.2,pointRadius:2},
+    {label:"エリア平均単価",data:ds.map(d=>DB.curvePrice[d]?.area?.[0]??null),borderColor:css("--muted"),backgroundColor:css("--muted"),borderDash:[5,4],tension:.2,pointRadius:2}
+  ]},options:baseOpts({scales:{y:{ticks:{callback:v=>yen(v)}}}})});
+}
+function color(hex,a){ if(!hex.startsWith("#")) return hex; const n=parseInt(hex.slice(1),16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; }
+
+function heat(o){ if(o==null) return "transparent"; const i=Math.min(5,Math.floor(o*5.0001)); return `var(--h${i})`; }
+function renderCalendar(){
+  const ym=curMonth(); if(!ym) return;
+  const ds=datesOfMonth(ym), N=totalRooms();
+  let h=DOW.map(w=>`<div class="hd">${w}</div>`).join("");
+  for(let i=0;i<dObj(ds[0]).getDay();i++) h+=`<div class="c empty"></div>`;
+  for(const d of ds){
+    const s=sold(d), o=s==null?null:s/N, pr=DB.curvePrice[d], dow=dObj(d).getDay();
+    const cls = HOLIDAYS.has(d)?"hol": dow===0?"sun": dow===6?"sat":"";
+    const own=pr?.own?.[0], area=pr?.area?.[0];
+    const dark = o!=null && o>=0.6;
+    const rc = recommend(d);
+    h+=`<div class="c" style="background:${heat(o)};${dark?"color:#fff":""}">
+      <div class="d ${dark?"":cls}">${+d.slice(8)}${HOLIDAYS.has(d)?" 祝":""}</div>
+      ${s==null?'<div class="muted">—</div>':`<div>${s}/${N}室</div><div class="occ">${pct(o)}</div>`}
+      ${own?`<div>${yen(own)}${area?` <span style="opacity:.8">(${own-area>=0?"+":""}${yen(own-area)})</span>`:""}</div>`:""}
+      ${rc.act!=="keep"?`<span class="tag ${rc.act}" style="${dark?"background:rgba(255,255,255,.85)":""}">${rc.act==="up"?"↑値上げ":"↓値下げ"}</span>`:""}
+    </div>`;
+  }
+  $("#cal").innerHTML=h;
+}
+
+function renderRooms(){
+  const ym=curMonth(); if(!ym) return;
+  const rt=roomRows(ym), nd=daysInMonth(ym);
+  if(!rt.length){ ["#tblRooms","#tblMatrix","#tblPlans"].forEach(s=>$(s).innerHTML=`<tr><td class="l muted">この月の室タイプ別分析CSVがありません。</td></tr>`); if(charts.chRooms) charts.chRooms.destroy(); return; }
+  const by={}; rt.forEach(r=>{ const o=by[r.typeName] ||= {rooms:0,sales:0,people:0}; o.rooms+=r.rooms; o.sales+=r.sales; o.people+=r.people; });
+  const names=[...new Set([...INV.map(i=>i.name), ...Object.keys(by)])];
+  let T={inv:0,rooms:0,sales:0,people:0};
+  const body=names.map(n=>{
+    const inv=+(INV.find(i=>i.name===n)?.rooms||0), o=by[n]||{rooms:0,sales:0,people:0}, cap=inv*nd;
+    T.inv+=inv; T.rooms+=o.rooms; T.sales+=o.sales; T.people+=o.people;
+    const occ=cap?o.rooms/cap:NaN;
+    return `<tr><td class="l">${esc(n)}${inv?"":' <span class="tag down">在庫未設定</span>'}</td><td>${inv}</td><td>${yen(o.rooms)}</td><td><div class="row" style="justify-content:flex-end;gap:6px"><div class="bar"><i style="width:${Math.min(100,(occ||0)*100)}%"></i></div>${pct(occ)}</div></td><td>${o.rooms?yen(o.sales/o.rooms):"-"}</td><td>${cap?yen(o.sales/cap):"-"}</td><td>${o.people?yen(o.sales/o.people):"-"}</td><td>${yen(o.sales)}</td></tr>`;
+  }).join("");
+  const capT=T.inv*nd;
+  $("#tblRooms").innerHTML=`<tr><th class="l">室タイプ</th><th>室数</th><th>販売室泊</th><th>稼働率</th><th>ADR</th><th>RevPAR</th><th>1人単価</th><th>売上</th></tr>${body}
+   <tr style="font-weight:700"><td class="l">合計</td><td>${T.inv}</td><td>${yen(T.rooms)}</td><td>${pct(T.rooms/capT)}</td><td>${yen(T.sales/T.rooms)}</td><td>${yen(T.sales/capT)}</td><td>${yen(T.sales/T.people)}</td><td>${yen(T.sales)}</td></tr>`;
+  chart("chRooms",{type:"bar",data:{labels:names,datasets:[{label:"稼働率(%)",data:names.map(n=>{const inv=+(INV.find(i=>i.name===n)?.rooms||0);return inv?+((by[n]?.rooms||0)/(inv*nd)*100).toFixed(1):null;}),backgroundColor:css("--accent")}]},
+    options:baseOpts({indexAxis:"y",plugins:{legend:{display:false}},scales:{x:{min:0,max:100}}})});
+  // マトリクス
+  const chs=[...new Set(rt.map(r=>r.chName))];
+  const mx={}; rt.forEach(r=>{ (mx[r.typeName] ||= {})[r.chName]=(mx[r.typeName][r.chName]||0)+r.rooms; });
+  const chTot = ch=>rt.filter(r=>r.chName===ch).reduce((a,r)=>a+r.rooms,0);
+  chs.sort((a,b)=>chTot(b)-chTot(a));
+  $("#tblMatrix").innerHTML=`<tr><th class="l">室タイプ</th>${chs.map(c=>`<th>${esc(c)}</th>`).join("")}</tr>`+
+    names.filter(n=>mx[n]).map(n=>`<tr><td class="l">${esc(n)}</td>${chs.map(c=>`<td>${mx[n][c]||""}</td>`).join("")}</tr>`).join("");
+  // プラン
+  const plans=[...rt].sort((a,b)=>b.sales-a.sales);
+  $("#tblPlans").innerHTML=`<tr><th class="l">販路</th><th class="l">室タイプ</th><th class="l">プラン（販売先室タイプ）</th><th>室泊</th><th>人数</th><th>ADR</th><th>1人単価</th><th>売上</th></tr>`+
+    plans.map(r=>`<tr><td class="l">${esc(r.chName)}</td><td class="l">${esc(r.typeName)}</td><td class="l" style="white-space:normal;min-width:260px">${esc(r.planName)}</td><td>${r.rooms}</td><td>${r.people}</td><td>${r.rooms?yen(r.sales/r.rooms):"-"}</td><td>${r.people?yen(r.sales/r.people):"-"}</td><td>${yen(r.sales)}</td></tr>`).join("");
+}
+
+function renderChannels(){
+  const ym=curMonth(); if(!ym) return;
+  const rt=roomRows(ym), ds=datesOfMonth(ym);
+  const by={};
+  if(rt.length){ rt.forEach(r=>{ const o=by[r.chName] ||= {rooms:0,sales:0,people:0}; o.rooms+=r.rooms; o.sales+=r.sales; o.people+=r.people; }); }
+  else { ds.forEach(d=>{ const c=DB.curveCh[d]; if(!c) return; for(const [n,x] of Object.entries(c)){ if(n==="合計") continue; (by[n] ||= {rooms:0,sales:0,people:0}).rooms+=x.b[0]; } }); }
+  const list=Object.entries(by).filter(([,o])=>o.rooms>0).sort((a,b)=>b[1].rooms-a[1].rooms);
+  const tot=list.reduce((a,[,o])=>a+o.rooms,0);
+  // 早期予約率（28日以上前の比率）
+  const early={}; ds.forEach(d=>{ const c=DB.curveCh[d]; if(!c) return; for(const [n,x] of Object.entries(c)){ const e=early[n] ||= {f:0,e:0}; e.f+=x.b[0]; e.e+=x.b[10]; } });
+  $("#tblCh").innerHTML=`<tr><th class="l">販路</th><th>販売室泊</th><th>構成比</th>${rt.length?"<th>売上</th><th>ADR</th><th>1人単価</th>":""}<th title="28日以上前に予約済みだった割合">28日前までの予約率</th></tr>`+
+    list.map(([n,o])=>`<tr><td class="l">${esc(n)}</td><td>${yen(o.rooms)}</td><td>${pct(o.rooms/tot)}</td>${rt.length?`<td>${yen(o.sales)}</td><td>${yen(o.sales/o.rooms)}</td><td>${o.people?yen(o.sales/o.people):"-"}</td>`:""}<td>${early[n]?.f?pct(early[n].e/early[n].f):"-"}</td></tr>`).join("");
+  chart("chCh",{type:"doughnut",data:{labels:list.map(x=>x[0]),datasets:[{data:list.map(x=>x[1].rooms),backgroundColor:list.map((_,i)=>SERIES[i%SERIES.length]),borderColor:css("--panel")}]},options:baseOpts({interaction:{}, plugins:{legend:{position:"right"}}})});
+}
+
+function renderPace(){
+  const ym=curMonth(); if(!ym) return;
+  const prof=paceProfile($("#paceRange").value, ym);
+  const groups=["休前日","金曜","平日"].filter(g=>prof[g]);
+  const order=[...BUCKETS.keys()].reverse();
+  chart("chPace",{type:"line",data:{labels:order.map(i=>BUCKETS[i]),datasets:groups.map((g,j)=>({label:`${g}（${prof[g].n}日・平均${prof[g].avgFinal.toFixed(1)}室）`,data:order.map(i=>+(prof[g].ratio[i]*100).toFixed(1)),borderColor:SERIES[j],backgroundColor:SERIES[j],tension:.2}))},
+    options:baseOpts({scales:{y:{min:0,max:110,title:{display:true,text:"最終室数に対する%"}}}})});
+  $("#tblPace").innerHTML=`<tr><th class="l">区分</th>${order.map(i=>`<th>${BUCKETS[i]}</th>`).join("")}</tr>`+
+    groups.map(g=>`<tr><td class="l">${g}</td>${order.map(i=>`<td>${pct(prof[g].ratio[i])}</td>`).join("")}</tr>`).join("");
+  const ds=datesOfMonth(ym).filter(d=>DB.curveCh[d]);
+  const cols=[12,11,10,9,8,7,0];
+  $("#tblPick").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th>${cols.map(i=>`<th>${BUCKETS[i]}</th>`).join("")}<th>28日前→当日 増加</th></tr>`+
+    ds.map(d=>{ const t=curveTotal(d); return `<tr><td class="l">${d.slice(5)}(${DOW[dObj(d).getDay()]})</td><td class="l">${dayType(d)}</td>${cols.map(i=>`<td>${t[i]}</td>`).join("")}<td>${t[0]-t[10]>=0?"+":""}${t[0]-t[10]}</td></tr>`; }).join("");
+}
+
+function renderReco(){
+  const ym=curMonth(); if(!ym) return;
+  const ds=datesOfMonth(ym).filter(d=>DB.curveCh[d]);
+  const today=todayIso();
+  const past = ds.length && ds[ds.length-1] < today;
+  $("#recoNote").innerHTML = (past? `この月はすでに過ぎているため、<b>実績ベースの振り返り</b>（次に同じ時期・曜日の料金を決めるときの参考）を表示しています。`
+    : `先の日付は、現在の販売室数と標準ブッキングカーブから最終室数を予測して判定しています。`)
+    + ` 判定基準：稼働率 ${RULES.highOcc}%以上で値上げ、${RULES.lowOcc}%以下で値下げ・販促（設定で変更できます）。`;
+  const N=totalRooms();
+  $("#tblReco").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th><th>残日数</th><th>販売室数</th><th>予測最終</th><th>予測稼働率</th><th>自社単価</th><th>エリア単価</th><th>差</th><th class="l">推奨</th><th class="l">理由</th></tr>`+
+    ds.map(d=>{ const r=recommend(d); return `<tr><td class="l">${d.slice(5)}(${DOW[dObj(d).getDay()]})${HOLIDAYS.has(d)?"祝":""}</td><td class="l">${r.g}</td><td>${r.lead>0?r.lead+"日":"済"}</td><td>${r.otb??"-"}</td><td>${r.fc!=null?r.fc.toFixed(1):"-"}</td><td>${pct(r.fOcc)}</td><td>${r.own?yen(r.own):"-"}</td><td>${r.area?yen(r.area):"-"}</td><td class="${r.own-r.area>=0?"pos":"neg"}">${r.own&&r.area?(r.own-r.area>=0?"+":"")+yen(r.own-r.area):"-"}</td>
+      <td class="l"><span class="tag ${r.act}">${{up:"↑ 値上げ",down:"↓ 値下げ・販促",keep:"→ 据え置き"}[r.act]}</span></td><td class="l small" style="white-space:normal;min-width:220px">${esc(r.why.join("／")||"")}${r.lead>0&&r.basis?`<div class="muted">${esc(r.basis)}</div>`:""}</td></tr>`; }).join("");
+  // 室タイプ
+  const rt=roomRows(ym), nd=daysInMonth(ym);
+  if(!rt.length){ $("#tblRecoRoom").innerHTML=`<tr><td class="l muted">この月の室タイプ別分析CSVがありません。</td></tr>`; return; }
+  const by={}; rt.forEach(r=>{ const o=by[r.typeName] ||= {rooms:0,sales:0}; o.rooms+=r.rooms; o.sales+=r.sales; });
+  $("#tblRecoRoom").innerHTML=`<tr><th class="l">室タイプ</th><th>室数</th><th>稼働率</th><th>ADR</th><th class="l">推奨</th><th class="l">理由</th></tr>`+
+    INV.map(i=>{ const o=by[i.name]||{rooms:0,sales:0}; const occ=o.rooms/(i.rooms*nd);
+      let act="keep", why="";
+      if(occ>=RULES.roomHigh/100){ act="up"; why=`稼働率 ${pct(occ)}。ほぼ満室のため、料金を上げても売れる見込み`; }
+      else if(occ<=RULES.roomLow/100){ act="down"; why=`稼働率 ${pct(occ)}。平日の値下げ・連泊割・販路の見直しを検討`; }
+      return `<tr><td class="l">${esc(i.name)}</td><td>${i.rooms}</td><td>${pct(occ)}</td><td>${o.rooms?yen(o.sales/o.rooms):"-"}</td><td class="l"><span class="tag ${act}">${{up:"↑ 値上げ",down:"↓ 値下げ・販促",keep:"→ 据え置き"}[act]}</span></td><td class="l small" style="white-space:normal">${why}</td></tr>`; }).join("");
+}
+
+function renderSettings(){
+  $("#tblInv").innerHTML=`<tr><th class="l">室タイプ名（TL-リンカーン）</th><th class="l">メモ</th><th>室数</th><th></th></tr>`+
+    INV.map((r,i)=>`<tr><td class="l"><input data-i="${i}" data-k="name" value="${esc(r.name)}" style="width:200px"></td><td class="l"><input data-i="${i}" data-k="note" value="${esc(r.note||"")}" style="width:160px"></td><td><input type="number" min="0" data-i="${i}" data-k="rooms" value="${r.rooms}"></td><td><button class="btn ghost" data-del="${i}">削除</button></td></tr>`).join("")+
+    `<tr style="font-weight:700"><td class="l">合計</td><td></td><td>${totalRooms()}室</td><td></td></tr>`;
+  const R=[["highOcc","値上げ推奨：稼働率（予測）がこの値以上","%"],["lowOcc","値下げ推奨：稼働率（予測）がこの値以下","%"],["lowLead","値下げ判定の対象：宿泊日のこの日数以上前（これより直前は直前割を提案）","日"],["roomHigh","室タイプ別 値上げ推奨：月の稼働率がこの値以上","%"],["roomLow","室タイプ別 値下げ推奨：月の稼働率がこの値以下","%"]];
+  $("#tblRules").innerHTML=R.map(([k,l,u])=>`<tr><td class="l">${l}</td><td><input type="number" id="r_${k}" value="${RULES[k]}"> ${u}</td></tr>`).join("");
+}
+
+function refreshAll(resetMonth){
+  const ms=months(), sel=$("#monthSel"), prev=sel.value;
+  sel.innerHTML=ms.map(m=>`<option value="${m}">${m.replace("-","年")}月</option>`).join("") || `<option value="">データなし</option>`;
+  if(ms.includes(prev) && !resetMonth) sel.value=prev; else if(ms.length) sel.value=ms[ms.length-1];
+  renderStatus(); renderSettings();
+  const s=document.querySelector("nav button.on").dataset.s;
+  renderSection(s);
+}
+function renderSection(s){
+  try{
+    ({summary:renderSummary,calendar:renderCalendar,rooms:renderRooms,channels:renderChannels,pace:renderPace,reco:renderReco})[s]?.();
+  }catch(e){ console.error(e); }
+}
+
+/* ========== イベント ========== */
+$("#nav").addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));
+  document.querySelectorAll("main section").forEach(x=>x.classList.toggle("on",x.id==="s-"+b.dataset.s));
+  renderSection(b.dataset.s);
+});
+$("#monthSel").addEventListener("change",()=>renderSection(document.querySelector("nav button.on").dataset.s));
+$("#paceRange").addEventListener("change",renderPace);
+const drop=$("#drop");
+drop.addEventListener("click",()=>$("#file").click());
+$("#file").addEventListener("change",e=>handleFiles(e.target.files));
+drop.addEventListener("dragover",e=>{e.preventDefault();drop.classList.add("hover");});
+drop.addEventListener("dragleave",()=>drop.classList.remove("hover"));
+drop.addEventListener("drop",e=>{e.preventDefault();drop.classList.remove("hover");handleFiles(e.dataTransfer.files);});
+$("#tblInv").addEventListener("change",e=>{
+  const t=e.target; if(t.dataset.i==null) return;
+  INV[+t.dataset.i][t.dataset.k] = t.dataset.k==="rooms"? Math.max(0,+t.value||0) : t.value.trim();
+  store.set("inv",INV); renderSettings();
+});
+$("#tblInv").addEventListener("click",e=>{ const i=e.target.dataset.del; if(i==null) return; if(!confirm(`「${INV[i].name}」を削除しますか？`)) return; INV.splice(+i,1); store.set("inv",INV); renderSettings(); });
+$("#addRoom").addEventListener("click",()=>{ INV.push({name:"新しい室タイプ",rooms:1}); store.set("inv",INV); renderSettings(); });
+$("#saveRules").addEventListener("click",()=>{ for(const k in DEFAULT_RULES){ const el=$("#r_"+k); if(el) RULES[k]=+el.value; } store.set("rules",RULES); alert("保存しました"); });
+$("#exportJson").addEventListener("click",()=>{
+  const blob=new Blob([JSON.stringify({DB,INV,RULES})],{type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`shotoen_revenue_${todayIso()}.json`; a.click();
+});
+$("#importJson").addEventListener("change",async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  try{ const o=JSON.parse(await f.text()); if(o.DB) DB=o.DB; if(o.INV) INV=o.INV; if(o.RULES) RULES=Object.assign({},DEFAULT_RULES,o.RULES);
+    saveDB(); store.set("inv",INV); store.set("rules",RULES); refreshAll(true); alert("読み込みました"); }
+  catch(err){ alert("読み込めませんでした："+err.message); }
+});
+$("#clearData").addEventListener("click",()=>{ if(!confirm("取り込んだデータを全て削除します。よろしいですか？（客室在庫と推奨ルールは残ります）")) return; DB={curveCh:{},curvePrice:{},roomType:{}}; saveDB(); refreshAll(true); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change",()=>renderSection(document.querySelector("nav button.on").dataset.s));
+
+refreshAll(true);
+if(months().length){ document.querySelector('nav button[data-s="summary"]').click(); }
+</script>
+</body>
+</html>
