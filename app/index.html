@@ -67,6 +67,7 @@ input[type=number]{width:90px}
 .cal .c{border:1px solid var(--line);border-radius:6px;padding:6px;min-height:86px;font-size:12px;font-variant-numeric:tabular-nums}
 .cal .c .d{font-weight:700}
 .cal .c .d.hol,.cal .c .d.sun{color:var(--up)} .cal .c .d.sat{color:var(--down)}
+td.hol,td.sun,th.hol,th.sun{color:var(--up)} td.sat,th.sat{color:var(--down)}
 .cal .c .occ{font-size:16px;font-weight:700}
 .cal .c.empty{border:none}
 .legend{display:flex;gap:4px;align-items:center;font-size:12px;color:var(--muted)}
@@ -97,6 +98,7 @@ input[type=number]{width:90px}
 </header>
 <nav id="nav">
   <button data-s="import" class="on">データ取込</button>
+  <button data-s="rc">レベニューコントロール</button>
   <button data-s="summary">概要</button>
   <button data-s="calendar">日別カレンダー</button>
   <button data-s="pms">部屋別実績（PMS）</button>
@@ -113,15 +115,31 @@ input[type=number]{width:90px}
 <section id="s-import" class="on">
   <div class="panel">
     <h2>TL-リンカーンのCSVを読み込む</h2>
-    <div id="drop" class="drop">ここにCSVをドラッグ＆ドロップ（複数可）<br><span class="small">またはクリックしてファイルを選択</span></div>
-    <input id="file" type="file" accept=".csv,.pdf" multiple hidden>
-    <p class="small muted">対応形式：TL-リンカーン統計表示画面のCSV「ブッキングカーブ（販売先別）」「ブッキングカーブ（単価別）」「室タイプ別分析」と、PMSの帳票PDF「部屋稼動率表」（通常版・金額表示版）。月ごとに何回取り込んでも、同じ日・同じ販路のデータは上書きされます。データはこのブラウザ内だけに保存され、外部には送信されません。</p>
+    <div id="drop" class="drop">ここにCSV・PDF・Excelをドラッグ＆ドロップ（複数可）<br><span class="small">またはクリックしてファイルを選択</span></div>
+    <input id="file" type="file" accept=".csv,.pdf,.xlsx" multiple hidden>
+    <p class="small muted">対応形式：TL-リンカーン統計表示画面のCSV「ブッキングカーブ（販売先別）」「ブッキングカーブ（単価別）」「室タイプ別分析」、在庫データ・プラン料金データのExcel（InventoryData／PriceData）と、PMSの帳票PDF「部屋稼動率表」（通常版・金額表示版）。月ごとに何回取り込んでも、同じ日・同じ販路のデータは上書きされます。データはこのブラウザ内だけに保存され、外部には送信されません。</p>
     <div id="importLog" class="small"></div>
   </div>
   <div class="panel">
     <h2>取込済みデータ</h2>
     <div id="dataStatus" class="small"></div>
   </div>
+</section>
+
+<!-- レベニューコントロール -->
+<section id="s-rc">
+  <div class="kpis" id="rcKpis"></div>
+  <div class="panel"><h2>今後の予約と予測（TL在庫データ）</h2><div class="chartbox"><canvas id="chRc"></canvas></div>
+    <p class="small muted" id="rcNote"></p></div>
+  <div class="panel">
+    <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">日別の推奨ランク</h2>
+      <label class="small muted">表示 <select id="rcFilter"><option value="all">すべての日</option><option value="chg">変更が必要な日だけ</option></select></label></div>
+    <div class="scroll" style="margin-top:8px"><table id="tblRc"></table></div></div>
+  <div class="panel"><h2>室タイプ別の販売状況（販売/販売可能、↑↓は推奨）</h2><div class="scroll"><table id="tblRcGrid" class="small"></table></div></div>
+  <div class="panel">
+    <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">ランク変更リスト</h2><button class="btn" id="rcCsv">CSVでダウンロード</button></div>
+    <p class="small muted" id="rcListNote"></p>
+    <div class="scroll"><table id="tblRcList"></table></div></div>
 </section>
 
 <!-- 概要 -->
@@ -452,6 +470,7 @@ async function handleFiles(files){
       const buf=await f.arrayBuffer();
       const head=new Uint8Array(buf.slice(0,5));
       if(String.fromCharCode(...head)==="%PDF-") log.push(await importPmsPdf(buf, f.name));
+      else if(head[0]===0x50&&head[1]===0x4b) log.push(importXlsxRows(await readXlsx(buf), f.name));
       else log.push(importText(decode(buf), f.name));
     }
     catch(e){ log.push(`${f.name}：読み込みエラー ${e.message}`); }
@@ -556,6 +575,8 @@ function renderStatus(){
     return `<tr><td class="l">${m}</td><td>${lab(c,cmC)}</td><td>${lab(p,cmP)}</td><td>${rt.length? rt.length+"行"+(daily?"（日単位）":"（月単位）"):"—"}</td><td>${pm? [pm.hasAmt?"金額":"",pm.hasLy?"前年比":""].filter(Boolean).join("・"):"—"}</td></tr>`;
   }).join("");
   $("#dataStatus").innerHTML = ms.length? `<div class="scroll"><table><tr><th class="l">月</th><th>ブッキングカーブ（販売先別）</th><th>ブッキングカーブ（単価別）</th><th>室タイプ別分析</th><th>PMS部屋稼動率表</th></tr>${rows}</table></div>` : "まだデータがありません。";
+  const I=DB.tlInv, R=DB.tlRate;
+  if(I||R) $("#dataStatus").innerHTML += `<p>TL在庫データ：${I?`${I.dates[0]}～${I.dates[I.dates.length-1]}（${I.asOf.date} ${I.asOf.time}時点）`:"—"}<br>TLプラン・料金データ：${R?`${R.groups.length}件（${R.asOf.date} ${R.asOf.time}時点）`:"—"}<br><span class="muted">在庫・料金は最新のファイルで置き換わります。毎日（または週数回）出力して取り込むと推奨が最新になります。</span></p>`;
 }
 
 function renderSummary(){
@@ -846,8 +867,218 @@ function refreshAll(resetMonth){
 }
 function renderSection(s){
   try{
-    ({summary:renderSummary,calendar:renderCalendar,rooms:renderRooms,pms:renderPms,trend:renderTrend,channels:renderChannels,pace:renderPace,reco:renderReco})[s]?.();
+    ({rc:renderRc,summary:renderSummary,calendar:renderCalendar,rooms:renderRooms,pms:renderPms,trend:renderTrend,channels:renderChannels,pace:renderPace,reco:renderReco})[s]?.();
   }catch(e){ console.error(e); }
+}
+
+/* ========== TL-リンカーン 在庫・料金データ（Excel） ========== */
+async function inflateRaw(u8){ const s=new Blob([u8]).stream().pipeThrough(new DecompressionStream("deflate-raw")); return new Uint8Array(await new Response(s).arrayBuffer()); }
+function unzip(buf){
+  const u=new Uint8Array(buf), dv=new DataView(buf), td=new TextDecoder(), out={};
+  let e=u.length-22; while(e>=0 && dv.getUint32(e,true)!==0x06054b50) e--;
+  if(e<0) throw new Error("Excelファイル（xlsx）として読めませんでした");
+  const n=dv.getUint16(e+10,true); let p=dv.getUint32(e+16,true);
+  for(let i=0;i<n;i++){
+    const method=dv.getUint16(p+10,true), csize=dv.getUint32(p+20,true), fnl=dv.getUint16(p+28,true), exl=dv.getUint16(p+30,true), cml=dv.getUint16(p+32,true), off=dv.getUint32(p+42,true);
+    const name=td.decode(u.subarray(p+46,p+46+fnl));
+    const lfn=dv.getUint16(off+26,true), lex=dv.getUint16(off+28,true), st=off+30+lfn+lex, data=u.subarray(st,st+csize);
+    out[name]= method===0? async()=>data : ()=>inflateRaw(data);
+    p+=46+fnl+exl+cml;
+  }
+  return out;
+}
+async function readXlsx(buf){
+  const z=unzip(buf), td=new TextDecoder();
+  const xml=async n=> z[n]? new DOMParser().parseFromString(td.decode(await z[n]()),"application/xml") : null;
+  const ss=[], sx=await xml("xl/sharedStrings.xml");
+  if(sx) for(const si of sx.getElementsByTagName("si")) ss.push([...si.getElementsByTagName("t")].map(t=>t.textContent).join(""));
+  const sheet=Object.keys(z).filter(n=>/^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a,b)=>a.length-b.length||(a<b?-1:1))[0];
+  if(!sheet) throw new Error("シートが見つかりません");
+  const sh=await xml(sheet), rows=[];
+  for(const r of sh.getElementsByTagName("row")){
+    const row=rows[+r.getAttribute("r")-1]=[];
+    for(const c of r.getElementsByTagName("c")){
+      const col=[...c.getAttribute("r").match(/^[A-Z]+/)[0]].reduce((a,ch)=>a*26+ch.charCodeAt(0)-64,0)-1;
+      const t=c.getAttribute("t"), v=c.getElementsByTagName("v")[0];
+      const val = t==="s"? ss[+v?.textContent] : t==="inlineStr"? [...c.getElementsByTagName("t")].map(x=>x.textContent).join("") : v?.textContent;
+      if(val!=null) row[col]=val;
+    }
+  }
+  return Array.from(rows,r=>r||[]);
+}
+const normName = s => String(s??"").replace(/[\s　]+/g," ").trim();
+function tlYearDates(labels, fromIso){ // "12/05" → 年を補う（月が戻ったら翌年）
+  let y=+fromIso.slice(0,4), pm=+fromIso.slice(5,7);
+  return labels.map(l=>{ const m=String(l??"").match(/^(\d{1,2})\/(\d{1,2})$/); if(!m) return null; const mo=+m[1]; if(mo<pm) y++; pm=mo; return `${y}-${String(mo).padStart(2,"0")}-${m[2].padStart(2,"0")}`; });
+}
+function asOfFromName(fname){ const m=fname.match(/(20\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/); return m? {date:`${m[1]}-${m[2]}-${m[3]}`, time:`${m[4]}:${m[5]}`} : {date:todayIso(), time:""}; }
+function importXlsxRows(rows, fname){
+  const flat=rows.slice(0,6).flat().map(v=>String(v??""));
+  if(rows.some(r=>r[2]==="総販売数")) return importTlInventory(rows,fname);
+  if(flat.some(v=>v.includes("ネット室タイプグループ"))) return importTlRates(rows,fname);
+  return `${fname}：対応していないExcelファイルです（TL-リンカーンの在庫データ・プラン料金データに対応）`;
+}
+function importTlInventory(rows,fname){
+  const per=rows.slice(0,3).flat().join(" ").match(/(\d{4})\/(\d{2})\/(\d{2})/);
+  const from= per? `${per[1]}-${per[2]}-${per[3]}` : todayIso();
+  const hdr=rows.findIndex(r=>r.slice(3).some(v=>/^\d{1,2}\/\d{1,2}$/.test(v??"")));
+  const dates=tlYearDates(rows[hdr].slice(3), from);
+  const o={asOf:asOfFromName(fname), file:fname, dates:dates.filter(Boolean), total:{}, types:{}, child:{}, childSold:{}};
+  let parent=null, cur=null;
+  for(let i=hdr+1;i<rows.length;i++){
+    const r=rows[i], lab=normName(r[2]);
+    if(lab==="総残室数"||lab==="総販売数"){ dates.forEach((d,k)=>{ if(d) (o.total[d] ||= {})[lab==="総残室数"?"rem":"sold"]=num(r[3+k]); }); continue; }
+    if(r[0]){ parent=normName(r[0]); cur={p:true}; }
+    else if(r[1]){ cur={p:false,name:normName(r[1])}; o.child[cur.name]=parent; }
+    if(!cur||!parent) continue;
+    if(cur.p && (lab==="残室数"||lab==="販売室数")){
+      dates.forEach((d,k)=>{ if(!d) return; const t=(o.types[parent] ||= {})[d] ||= {rem:0,sold:0}; const v=r[3+k];
+        if(lab==="残室数"){ if(v==="止") t.stop=true; t.rem=num(v); } else t.sold=num(v); });
+    }
+    if(!cur.p && lab==="販売室数") o.childSold[cur.name]=(o.childSold[cur.name]||0)+dates.reduce((a,d,k)=>a+(d?num(r[3+k]):0),0);
+  }
+  for(const [n,m] of Object.entries(o.types)) if(!Object.values(m).some(t=>t.rem+t.sold>0)) delete o.types[n];
+  DB.tlInv=o;
+  const s=o.dates.reduce((a,d)=>a+(o.total[d]?.sold||0),0);
+  return `${fname}：TL在庫データ（${o.dates[0]}～${o.dates[o.dates.length-1]}、${o.asOf.date} ${o.asOf.time}時点、販売済み ${s}室泊）を取り込みました`;
+}
+function importTlRates(rows,fname){
+  const per=String(rows[0][0]??"").match(/(\d{4})年(\d{1,2})月(\d{1,2})日/);
+  const from= per? `${per[1]}-${per[2].padStart(2,"0")}-${per[3].padStart(2,"0")}` : todayIso();
+  const groups=[]; let rt=null;
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i]; if(r[2]!=="月日") continue;
+    if(r[0]) rt=normName(r[0]);
+    const plan=String(r[1]??"").split(/\n/).map(normName).filter(Boolean).join(" / ");
+    const dates=tlYearDates(r.slice(3),from), g={rt,plan,d:{}};
+    for(let j=i+1;j<rows.length && rows[j][2]!=null && rows[j][2]!=="月日"; j++){
+      const lab=normName(rows[j][2]), rr=rows[j];
+      dates.forEach((d,k)=>{ if(!d) return; const x=g.d[d] ||= {p:{}}; const v=rr[3+k];
+        if(lab==="") x.st=v; else if(lab==="販売室数") x.sold=num(v); else if(lab==="ランク") x.rank=normName(v);
+        else { const m=lab.match(/^(\d+)名$/); if(m && num(v)>0) x.p[m[1]]=num(v); } });
+    }
+    groups.push(g);
+  }
+  DB.tlRate={asOf:asOfFromName(fname), file:fname, groups};
+  return `${fname}：TLプラン・料金データ（${groups.length}件のネット室タイプ×プラン、${DB.tlRate.asOf.date} ${DB.tlRate.asOf.time}時点）を取り込みました`;
+}
+
+/* ランク：ラベルごとの上乗せ額（2名1人料金の「基本」との差）を実データから求める */
+function rankLadder(){
+  const R=DB.tlRate; if(!R) return [];
+  const diffs={};
+  for(const g of R.groups){
+    const vals=Object.values(g.d), base=vals.filter(x=>x.rank==="基本"&&x.p["2"]).map(x=>x.p["2"]);
+    if(!base.length) continue; const b=base.sort((a,c)=>a-c)[base.length>>1];
+    vals.forEach(x=>{ if(x.rank && x.p["2"]) (diffs[x.rank] ||= []).push(x.p["2"]-b); });
+  }
+  return Object.entries(diffs).map(([rank,a])=>{ a.sort((x,y)=>x-y); return {rank, yen:a[a.length>>1], n:a.length}; }).sort((a,b)=>a.yen-b.yen);
+}
+function repGroup(parent){ // 室タイプ（在庫の親）の代表：販売実績の多いネット室タイプの「わんスタンダード」
+  const I=DB.tlInv, R=DB.tlRate; if(!I||!R) return null;
+  const cands=R.groups.filter(g=>(I.child[g.rt]||g.rt)===parent);
+  if(!cands.length) return null;
+  const score=g=>(I.childSold[g.rt]||0)*10 + (g.plan==="わんスタンダード"?5:0) + (/^わんスタンダード/.test(g.plan)&&!/OFF|％|%/.test(g.plan)?1:0);
+  return cands.sort((a,b)=>score(b)-score(a))[0];
+}
+function rcPlan(){
+  const I=DB.tlInv; if(!I) return null;
+  const prof=paceProfile("all"), ladder=rankLadder(), lIdx=Object.fromEntries(ladder.map((x,i)=>[x.rank,i]));
+  const asOf=I.asOf.date, types=INV.map(i=>i.name).filter(n=>I.types[n]).concat(Object.keys(I.types).filter(n=>!invOf(n)));
+  const reps=Object.fromEntries(types.map(n=>[n,repGroup(n)]));
+  const days=I.dates.filter(d=>d>=asOf && I.total[d]).map(d=>{
+    const t=I.total[d], N=t.sold+t.rem, lead=Math.round((dObj(d)-dObj(asOf))/86400000), g=dayType(d), k=bucketForLead(lead);
+    const r=prof[g]?.ratio?.[k];
+    const fc = lead<=0? t.sold : r? Math.min(N, t.sold/r) : t.sold;
+    const ly=curveTotal(lyDate(d)), lyAt = ly? (lead<=0? ly[0] : ly[k]) : null, lyFin=ly?ly[0]:null;
+    const pace = lyAt>=3? t.sold/lyAt : null;
+    const fOcc = N? fc/N : null;
+    let steps=0; const why=[];
+    if(!N) why.push("販売室なし（休館日・全室止め）");
+    else if(fOcc>=0.95 && lead>=14){ steps=2; why.push(`${lead}日前で予測稼働率 ${pct(fOcc)}（ほぼ満室の見込み）`); }
+    else if(fOcc>=RULES.highOcc/100){ steps=1; why.push(`予測稼働率 ${pct(fOcc)} ≥ ${RULES.highOcc}%`); }
+    else if(t.rem<=3 && lead>=7){ steps=1; why.push(`残り${t.rem}室（${lead}日前）`); }
+    else if(pace!=null && pace>=1.3 && fOcc>=0.6){ steps=1; why.push(`前年同時点の${pct(pace)}のペース`); }
+    else if(fOcc<=RULES.lowOcc/100){
+      if(pace!=null && pace>=1.1) why.push(`予測稼働率 ${pct(fOcc)} だが前年より速いペース（${pct(pace)}）のため様子見`);
+      else if(lead<=45){ steps=-1; why.push(`予測稼働率 ${pct(fOcc)} ≤ ${RULES.lowOcc}%（${lead}日前）`); }
+      else if(pace!=null && pace<=0.7){ steps=-1; why.push(`前年同時点の${pct(pace)}しか売れていない`); }
+      else why.push(`予測稼働率 ${pct(fOcc)}。まだ${lead}日前のため様子見`);
+    }
+    if(steps<0 && lyFin!=null && lyFin/N>=0.8) why.push(`前年同曜日は最終 ${lyFin}室まで伸びた`);
+    const rooms=types.map(n=>{
+      const x=I.types[n][d]||{rem:0,sold:0}, cap=x.rem+x.sold, rep=reps[n], rd=rep?.d[d];
+      let s=steps; let note="";
+      if(cap>=5 && lead>=14 && x.sold/cap>=0.8 && s<1){ s=1; note=`この室タイプが先に埋まっている（${x.sold}/${cap}室）`; }
+      if(x.rem<=0){ s=0; note= x.stop?"販売停止":"満室"; }
+      if(rd?.st==="止"){ s=0; note="プラン停止中"; }
+      if(!N) s=0;
+      const cur=rd?.rank, ci=lIdx[cur];
+      let to=null, toYen=null;
+      if(s && ci!=null){ const ni=Math.max(0,Math.min(ladder.length-1,ci+s)); if(ni!==ci){ to=ladder[ni].rank; toYen=(rd.p["2"]||0)+ladder[ni].yen-ladder[ci].yen; } else note=note||(s>0?"すでに最上位のランク":"すでに最低ランク（基本）。販促・プラン露出で対応"); }
+      return {name:n, cap, sold:x.sold, rem:x.rem, stop:x.stop, rep, rt:rep?.rt, plan:rep?.plan, cur, price:rd?.p["2"]||null, to, toYen, steps:s, note};
+    });
+    return {d, g, lead, sold:t.sold, rem:t.rem, N, fc, fOcc, lyAt, lyFin, pace, steps, why, rooms};
+  });
+  return {I, days, types, ladder};
+}
+let RC_FILTER="all";
+function renderRc(){
+  const P=rcPlan();
+  if(!P){ ["#rcKpis","#tblRc","#tblRcGrid","#tblRcList"].forEach(s=>$(s).innerHTML=""); $("#rcNote").innerHTML=`TL-リンカーンの<b>在庫データ</b>（InventoryData_…xlsx）と<b>プラン・料金データ</b>（PriceData_…xlsx）を「データ取込」から読み込むと、ここに今後の日ごとの推奨ランクが表示されます。`; return; }
+  const {I,days,types,ladder}=P;
+  const R=DB.tlRate;
+  const sum=(f)=>days.reduce((a,x)=>a+f(x),0);
+  const up=days.filter(x=>x.rooms.some(r=>r.to&&r.steps>0)).length, dn=days.filter(x=>x.rooms.some(r=>r.to&&r.steps<0)).length;
+  const k=[
+    ["データの時点", `${I.asOf.date.slice(5).replace("-","/")} ${I.asOf.time}`, `在庫 ${esc(I.file)}${R?`／料金 ${R.asOf.date.slice(5).replace("-","/")} ${R.asOf.time}`:"（料金データ未取込）"}`],
+    ["対象期間", `${days.length}日`, `${days[0]?.d}～${days[days.length-1]?.d}`],
+    ["販売済み", yen(sum(x=>x.sold))+"室泊", `販売可能 ${yen(sum(x=>x.N))}室泊（稼働率 ${pct(sum(x=>x.sold)/sum(x=>x.N))}）`],
+    ["予測最終", yen(sum(x=>x.fc))+"室泊", `予測稼働率 ${pct(sum(x=>x.fc)/sum(x=>x.N))}（標準ブッキングカーブより）`],
+    ["値上げ推奨の日", up+"日", "ランクを上げる日"],
+    ["値下げ推奨の日", dn+"日", "ランクを下げる日"],
+  ];
+  $("#rcKpis").innerHTML=k.map(([l,v,s])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+  $("#rcNote").innerHTML=`予測最終 = 現在の販売室数 ÷ 標準ブッキングカーブの「その日数前に埋まっている割合」（過去${Object.values(paceProfile("all")).reduce((a,o)=>a+o.n,0)}日分から作成）。前年は364日前（同じ曜日）のTLネット実績。料金はTL料金（2名1室利用時の1人料金）で、ランクを1段ずつ動かす提案です。${ladder.length?`ランクの上乗せ額（実データから算出）：${ladder.map(x=>`${esc(x.rank)}=${x.yen>=0?"+":""}${yen(x.yen)}`).join("、")}`:"料金データを取り込むと推奨ランクが表示されます。"}`;
+  const labels=days.map(x=>`${+x.d.slice(5,7)}/${+x.d.slice(8)}`);
+  chart("chRc",{type:"bar",data:{labels,datasets:[
+    {type:"bar",label:"販売済み",data:days.map(x=>x.sold),backgroundColor:days.map(x=>dayType(x.d)==="休前日"?css("--accent"):color(css("--accent"),.45)),order:2},
+    {type:"line",label:"予測最終",data:days.map(x=>+x.fc.toFixed(1)),borderColor:css("--warn"),backgroundColor:css("--warn"),pointRadius:1.5,tension:.2,order:1},
+    {type:"line",label:"前年同曜日の最終",data:days.map(x=>x.lyFin),borderColor:css("--muted"),backgroundColor:css("--muted"),borderDash:[5,4],pointRadius:0,tension:.2,order:1},
+    {type:"line",label:"販売可能室数",data:days.map(x=>x.N),borderColor:color(css("--muted"),.5),pointRadius:0,borderWidth:1,stepped:true,order:1}
+  ]},options:baseOpts({scales:{y:{beginAtZero:true,title:{display:true,text:"室"}}}})});
+  const main=types.includes("スタンダード和室")?"スタンダード和室":types[0];
+  const tag=s=>s>0?`<span class="tag up">↑ ${s>1?"2段":"1段"}上げ</span>`:s<0?`<span class="tag down">↓ 1段下げ</span>`:`<span class="tag keep">→ 据え置き</span>`;
+  const shown=days.filter(x=>RC_FILTER==="all"||x.rooms.some(r=>r.to));
+  $("#tblRc").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th><th>残日数</th><th>販売済み</th><th>残室</th><th>予測最終</th><th>予測稼働率</th><th>前年 同時点→最終</th><th>前年比</th><th>${esc(main)}<br>現在ランク・料金</th><th class="l">判定</th><th>推奨ランク・料金</th><th class="l">理由</th></tr>`+
+    shown.map(x=>{ const m=x.rooms.find(r=>r.name===main)||{}; const hol=HOLIDAYS.has(x.d), dow=dObj(x.d).getDay();
+      return `<tr><td class="l ${hol?"hol":dow===0?"sun":dow===6?"sat":""}">${x.d.slice(5).replace("-","/")}(${DOW[dow]})${hol?"祝":""}</td><td class="l">${x.g}</td><td>${x.lead}日</td><td>${x.sold}/${x.N}</td><td>${x.rem}</td><td>${x.fc.toFixed(1)}</td><td style="background:${heat(x.fOcc)};${x.fOcc>=0.6?"color:#fff":""}">${pct(x.fOcc)}</td>
+      <td>${x.lyFin!=null?`${x.lyAt}→${x.lyFin}`:"-"}</td><td class="${x.pace==null?"":x.pace>=1?"pos":"neg"}">${x.pace==null?"-":(x.pace>=1?"+":"")+Math.round((x.pace-1)*100)+"%"}</td>
+      <td>${m.cur?`${esc(m.cur)}・${m.price?yen(m.price):"-"}`:"-"}</td><td class="l">${tag(x.steps)}</td><td>${m.to?`<b>${esc(m.to)}・${yen(m.toYen)}</b>`:m.note?`<span class="small muted">${esc(m.note)}</span>`:"-"}</td>
+      <td class="l small" style="white-space:normal;min-width:220px">${esc(x.why.join("／"))}</td></tr>`; }).join("");
+  // 室タイプ×日付 グリッド
+  $("#tblRcGrid").innerHTML=`<tr><th class="l">室タイプ</th>${days.map(x=>{const dow=dObj(x.d).getDay(), hol=HOLIDAYS.has(x.d);return `<th class="${hol?"hol":dow===0?"sun":dow===6?"sat":""}" style="min-width:34px">${+x.d.slice(8)}<br><span class="small">${+x.d.slice(8)===1||x===days[0]?+x.d.slice(5,7)+"月":DOW[dow]}</span></th>`;}).join("")}</tr>`+
+    types.map(n=>`<tr><td class="l">${esc(n)}</td>${days.map(x=>{ const r=x.rooms.find(y=>y.name===n), o=r.cap?r.sold/r.cap:null;
+      const mark=r.to?(r.steps>0?"↑":"↓"):"";
+      return `<td title="${esc(`${x.d} ${n}：販売${r.sold}／残${r.rem}${r.cur?`／ランク ${r.cur}`:""}${r.to?` → ${r.to}`:""}${r.note?`（${r.note}）`:""}`)}" style="text-align:center;background:${heat(o)};${o>=0.6?"color:#fff":""}">${r.cap?`${r.sold}/${r.cap}`:"-"}${mark?`<br><b>${mark}</b>`:""}</td>`; }).join("")}</tr>`).join("");
+  // 変更リスト
+  const list=rcChanges(P);
+  $("#rcListNote").textContent=list.length? `${list.length}件。TL-リンカーンのランクカレンダーで、ネット室タイプごとに下記のとおり変更してください（同じ室タイプグループの他のプランも同じランクで連動します）。` : "現在、ランクの変更が必要な日はありません。";
+  $("#tblRcList").innerHTML=list.length? `<tr><th class="l">日付</th><th class="l">TLネット室タイプ</th><th class="l">在庫の室タイプ</th><th>販売/残</th><th>現在ランク</th><th>推奨ランク</th><th>現在料金</th><th>推奨料金（目安）</th><th class="l">理由</th></tr>`+
+    list.map(c=>`<tr><td class="l">${c.d.slice(5).replace("-","/")}(${DOW[dObj(c.d).getDay()]})</td><td class="l">${esc(c.rt)}</td><td class="l">${esc(c.name)}</td><td>${c.sold}/${c.rem}</td><td>${esc(c.cur)}</td><td><span class="tag ${c.steps>0?"up":"down"}">${esc(c.to)}</span></td><td>${c.price?yen(c.price):"-"}</td><td>${c.toYen?yen(c.toYen):"-"}</td><td class="l small" style="white-space:normal;min-width:200px">${esc(c.why)}</td></tr>`).join("") : "";
+}
+function rcChanges(P){
+  const out=[];
+  for(const x of P.days) for(const r of x.rooms) if(r.to) out.push({d:x.d, rt:r.rt, plan:r.plan, name:r.name, sold:r.sold, rem:r.rem, cur:r.cur, to:r.to, steps:r.steps, price:r.price, toYen:r.toYen, why:r.note||x.why.join("／")});
+  return out;
+}
+function downloadRcCsv(){
+  const P=rcPlan(); if(!P) return;
+  const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
+  const lines=[["日付","曜日","TLネット室タイプ","代表プラン","在庫の室タイプ","販売室数","残室数","現在ランク","推奨ランク","現在料金(2名1人)","推奨料金(目安)","理由"].map(q).join(",")]
+    .concat(rcChanges(P).map(c=>[c.d,DOW[dObj(c.d).getDay()],c.rt,c.plan,c.name,c.sold,c.rem,c.cur,c.to,c.price||"",c.toYen||"",c.why].map(q).join(",")));
+  const blob=new Blob(["﻿"+lines.join("\r\n")],{type:"text/csv"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`ランク変更リスト_${P.I.asOf.date}.csv`; a.click();
 }
 
 /* ========== イベント ========== */
@@ -859,6 +1090,8 @@ $("#nav").addEventListener("click",e=>{
 });
 $("#monthSel").addEventListener("change",()=>renderSection(document.querySelector("nav button.on").dataset.s));
 $("#paceRange").addEventListener("change",renderPace);
+$("#rcFilter").addEventListener("change",e=>{ RC_FILTER=e.target.value==="chg"?"chg":"all"; renderRc(); });
+$("#rcCsv").addEventListener("click",downloadRcCsv);
 $("#trendMetric").addEventListener("change",renderTrend);
 const drop=$("#drop");
 drop.addEventListener("click",()=>$("#file").click());
@@ -889,7 +1122,7 @@ $("#importJson").addEventListener("change",async e=>{
     saveDB(); saveInv(); store.set("rules",RULES); refreshAll(true); alert("読み込みました"); }
   catch(err){ alert("読み込めませんでした："+err.message); }
 });
-$("#clearData").addEventListener("click",()=>{ if(!confirm("取り込んだデータを全て削除します。よろしいですか？（客室在庫と推奨ルールは残ります）")) return; DB={curveCh:{},curvePrice:{},roomType:{},pms:{},curveMonth:{}}; saveDB(); refreshAll(true); });
+$("#clearData").addEventListener("click",()=>{ if(!confirm("取り込んだデータを全て削除します。よろしいですか？（客室在庫と推奨ルールは残ります）")) return; DB={curveCh:{},curvePrice:{},roomType:{},pms:{},curveMonth:{},tlInv:null,tlRate:null}; saveDB(); refreshAll(true); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change",()=>renderSection(document.querySelector("nav button.on").dataset.s));
 
 refreshAll(true);
