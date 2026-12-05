@@ -993,6 +993,8 @@ function rcPlan(){
     const ly=curveTotal(lyDate(d)), lyAt = ly? (lead<=0? ly[0] : ly[k]) : null, lyFin=ly?ly[0]:null;
     const pace = lyAt>=3? t.sold/lyAt : null;
     const fOcc = N? fc/N : null;
+    const pr=DB.curvePrice[d], own=pr?.own?.[0]||null, area=pr?.area?.[0]||null;
+    const gap = own&&area&&t.sold>=2? own/area-1 : null; // 自社1人単価のエリア比（予約2室以上の日のみ）
     let steps=0; const why=[];
     if(!N) why.push("販売室なし（休館日・全室止め）");
     else if(fOcc>=0.95 && lead>=14){ steps=2; why.push(`${lead}日前で予測稼働率 ${pct(fOcc)}（ほぼ満室の見込み）`); }
@@ -1003,9 +1005,12 @@ function rcPlan(){
       if(pace!=null && pace>=1.1) why.push(`予測稼働率 ${pct(fOcc)} だが前年より速いペース（${pct(pace)}）のため様子見`);
       else if(lead<=45){ steps=-1; why.push(`予測稼働率 ${pct(fOcc)} ≤ ${RULES.lowOcc}%（${lead}日前）`); }
       else if(pace!=null && pace<=0.7){ steps=-1; why.push(`前年同時点の${pct(pace)}しか売れていない`); }
+      else if(gap!=null && gap>=0.2 && (pace==null || pace<=0.9)){ steps=-1; why.push(`予測稼働率 ${pct(fOcc)}。自社単価がエリアより${Math.round(gap*100)}%高い`); }
       else why.push(`予測稼働率 ${pct(fOcc)}。まだ${lead}日前のため様子見`);
     }
     if(steps<0 && lyFin!=null && lyFin/N>=0.8) why.push(`前年同曜日は最終 ${lyFin}室まで伸びた`);
+    if(steps<0 && gap!=null && gap>=0.1 && !why.some(w=>w.includes("エリアより"))) why.push(`自社単価がエリアより${Math.round(gap*100)}%高い`);
+    if(steps>0 && gap!=null && gap<=0) why.push(`自社単価がエリア平均以下（${Math.round(gap*100)}%）で値上げ余地あり`);
     const rooms=types.map(n=>{
       const x=I.types[n][d]||{rem:0,sold:0}, cap=x.rem+x.sold, rep=reps[n], rd=rep?.d[d];
       let s=steps; let note="";
@@ -1018,7 +1023,7 @@ function rcPlan(){
       if(s && ci!=null){ const ni=Math.max(0,Math.min(ladder.length-1,ci+s)); if(ni!==ci){ to=ladder[ni].rank; toYen=(rd.p["2"]||0)+ladder[ni].yen-ladder[ci].yen; } else note=note||(s>0?"すでに最上位のランク":"すでに最低ランク（基本）。販促・プラン露出で対応"); }
       return {name:n, cap, sold:x.sold, rem:x.rem, stop:x.stop, rep, rt:rep?.rt, plan:rep?.plan, cur, price:rd?.p["2"]||null, to, toYen, steps:s, note};
     });
-    return {d, g, lead, sold:t.sold, rem:t.rem, N, fc, fOcc, lyAt, lyFin, pace, steps, why, rooms};
+    return {d, g, lead, sold:t.sold, rem:t.rem, N, fc, fOcc, lyAt, lyFin, pace, own, area, gap, steps, why, rooms};
   });
   return {I, days, types, ladder};
 }
@@ -1039,7 +1044,7 @@ function renderRc(){
     ["値下げ推奨の日", dn+"日", "ランクを下げる日"],
   ];
   $("#rcKpis").innerHTML=k.map(([l,v,s])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
-  $("#rcNote").innerHTML=`予測最終 = 現在の販売室数 ÷ 標準ブッキングカーブの「その日数前に埋まっている割合」（過去${Object.values(paceProfile("all")).reduce((a,o)=>a+o.n,0)}日分から作成）。前年は364日前（同じ曜日）のTLネット実績。料金はTL料金（2名1室利用時の1人料金）で、ランクを1段ずつ動かす提案です。${ladder.length?`ランクの上乗せ額（実データから算出）：${ladder.map(x=>`${esc(x.rank)}=${x.yen>=0?"+":""}${yen(x.yen)}`).join("、")}`:"料金データを取り込むと推奨ランクが表示されます。"}`;
+  $("#rcNote").innerHTML=`予測最終 = 現在の販売室数 ÷ 標準ブッキングカーブの「その日数前に埋まっている割合」（過去${Object.values(paceProfile("all")).reduce((a,o)=>a+o.n,0)}日分から作成）。前年は364日前（同じ曜日）のTLネット実績。自社／エリア1人単価は日別のブッキングカーブ（単価別）の現時点の値（取り込んだ場合のみ）。料金はTL料金（2名1室利用時の1人料金）で、ランクを1段ずつ動かす提案です。${ladder.length?`ランクの上乗せ額（実データから算出）：${ladder.map(x=>`${esc(x.rank)}=${x.yen>=0?"+":""}${yen(x.yen)}`).join("、")}`:"料金データを取り込むと推奨ランクが表示されます。"}`;
   const labels=days.map(x=>`${+x.d.slice(5,7)}/${+x.d.slice(8)}`);
   chart("chRc",{type:"bar",data:{labels,datasets:[
     {type:"bar",label:"販売済み",data:days.map(x=>x.sold),backgroundColor:days.map(x=>dayType(x.d)==="休前日"?css("--accent"):color(css("--accent"),.45)),order:2},
@@ -1050,10 +1055,11 @@ function renderRc(){
   const main=types.includes("スタンダード和室")?"スタンダード和室":types[0];
   const tag=s=>s>0?`<span class="tag up">↑ ${s>1?"2段":"1段"}上げ</span>`:s<0?`<span class="tag down">↓ 1段下げ</span>`:`<span class="tag keep">→ 据え置き</span>`;
   const shown=days.filter(x=>RC_FILTER==="all"||x.rooms.some(r=>r.to));
-  $("#tblRc").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th><th>残日数</th><th>販売済み</th><th>残室</th><th>予測最終</th><th>予測稼働率</th><th>前年 同時点→最終</th><th>前年比</th><th>${esc(main)}<br>現在ランク・料金</th><th class="l">判定</th><th>推奨ランク・料金</th><th class="l">理由</th></tr>`+
+  $("#tblRc").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th><th>残日数</th><th>販売済み</th><th>残室</th><th>予測最終</th><th>予測稼働率</th><th>前年 同時点→最終</th><th>前年比</th><th>自社／エリア<br>1人単価</th><th>${esc(main)}<br>現在ランク・料金</th><th class="l">判定</th><th>推奨ランク・料金</th><th class="l">理由</th></tr>`+
     shown.map(x=>{ const m=x.rooms.find(r=>r.name===main)||{}; const hol=HOLIDAYS.has(x.d), dow=dObj(x.d).getDay();
       return `<tr><td class="l ${hol?"hol":dow===0?"sun":dow===6?"sat":""}">${x.d.slice(5).replace("-","/")}(${DOW[dow]})${hol?"祝":""}</td><td class="l">${x.g}</td><td>${x.lead}日</td><td>${x.sold}/${x.N}</td><td>${x.rem}</td><td>${x.fc.toFixed(1)}</td><td style="background:${heat(x.fOcc)};${x.fOcc>=0.6?"color:#fff":""}">${pct(x.fOcc)}</td>
       <td>${x.lyFin!=null?`${x.lyAt}→${x.lyFin}`:"-"}</td><td class="${x.pace==null?"":x.pace>=1?"pos":"neg"}">${x.pace==null?"-":(x.pace>=1?"+":"")+Math.round((x.pace-1)*100)+"%"}</td>
+      <td class="small">${x.own?`${yen(x.own)}／${yen(x.area)}`:x.area?`-／${yen(x.area)}`:"-"}${x.gap!=null?`<br><span class="${x.gap>0.1?"neg":x.gap<0?"pos":""}">${x.gap>=0?"+":""}${Math.round(x.gap*100)}%</span>`:""}</td>
       <td>${m.cur?`${esc(m.cur)}・${m.price?yen(m.price):"-"}`:"-"}</td><td class="l">${tag(x.steps)}</td><td>${m.to?`<b>${esc(m.to)}・${yen(m.toYen)}</b>`:m.note?`<span class="small muted">${esc(m.note)}</span>`:"-"}</td>
       <td class="l small" style="white-space:normal;min-width:220px">${esc(x.why.join("／"))}</td></tr>`; }).join("");
   // 室タイプ×日付 グリッド
