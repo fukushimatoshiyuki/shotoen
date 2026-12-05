@@ -71,6 +71,9 @@ input[type=number]{width:90px}
 .legend span{width:22px;height:12px;border-radius:2px;display:inline-block}
 .chartbox{position:relative;height:300px}
 .files li{margin:2px 0}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.chip{font:inherit;font-size:12px;font-variant-numeric:tabular-nums;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:4px;padding:1px 7px;cursor:pointer}
+.chip.ooo{background:color-mix(in srgb,var(--up) 15%,transparent);color:var(--up);border-color:var(--up);text-decoration:line-through}
 .bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;min-width:80px}
 .bar i{display:block;height:100%;background:var(--accent)}
 @media (max-width:640px){
@@ -132,7 +135,7 @@ input[type=number]{width:90px}
       <div class="legend">稼働率 <span style="background:var(--h0);border:1px solid var(--line)"></span>0% <span style="background:var(--h1)"></span><span style="background:var(--h2)"></span><span style="background:var(--h3)"></span><span style="background:var(--h4)"></span><span style="background:var(--h5)"></span>100%</div>
     </div>
     <div id="cal" class="cal"></div>
-    <p class="small muted">各マス：販売室数／総室数、稼働率、自社の1人単価（エリア平均との差）。祝日・休前日はアプリ内の祝日表で判定しています。</p>
+    <p class="small muted">各マス：販売室数／販売可能室数（故障中を除く）、稼働率、自社の1人単価（エリア平均との差）。祝日・休前日はアプリ内の祝日表で判定しています。</p>
   </div>
 </section>
 
@@ -187,7 +190,8 @@ input[type=number]{width:90px}
   <div class="panel">
     <h2>客室在庫</h2>
     <div class="scroll"><table id="tblInv"></table></div>
-    <div class="row" style="margin-top:8px"><button class="btn ghost" id="addRoom">室タイプを追加</button><span class="small muted">室タイプ名はTL-リンカーンの「室タイプ名」と同じにしてください。</span></div>
+    <p class="small" id="invNote"></p>
+    <div class="row" style="margin-top:8px"><button class="btn ghost" id="addRoom">室タイプを追加</button><span class="small muted">室タイプ名はTL-リンカーンの「室タイプ名」と同じにしてください。客室番号はカンマか空白で区切って入力します。</span></div>
   </div>
   <div class="panel">
     <h2>推奨ルール</h2>
@@ -210,13 +214,14 @@ input[type=number]{width:90px}
 /* ========== 定数 ========== */
 const BUCKETS = ["当日","前日","2日前","3日前","4日前","5日前","6日前","7～13日前","14～20日前","21～27日前","28～55日前","56～111日前","112日以上前"];
 const BUCKET_DAYS = [0,1,2,3,4,5,6,7,14,21,28,56,112]; // 各区分の開始日数
+// nums＝客室番号、ooo＝故障中などで販売できない客室番号
 const DEFAULT_INV = [
-  {name:"特別室（洋室）",rooms:1},
-  {name:"特別室（和室）",rooms:1},
-  {name:"和洋室",rooms:1,note:"デラックス和洋室"},
-  {name:"スタンダード和室",rooms:23},
-  {name:"和室シングル",rooms:1},
-  {name:"エコノミー和室",rooms:8},
+  {name:"特別室（洋室）",nums:["502"],ooo:[]},
+  {name:"特別室（和室）",nums:["503"],ooo:[]},
+  {name:"和洋室",note:"デラックス和洋室",nums:["505"],ooo:[]},
+  {name:"スタンダード和室",nums:["301","302","303","305","306","307","308","309","310","311","312","325","401","402","403","405","406","407","408","409","410","411","412","413","506","507","508"],ooo:["311","325"]},
+  {name:"和室シングル",nums:["501"],ooo:[]},
+  {name:"エコノミー和室",nums:["313","315","316","317","318","319","320","321","322"],ooo:["317","318"]},
 ];
 const DEFAULT_RULES = {highOcc:85, lowOcc:45, lowLead:14, roomHigh:85, roomLow:40, areaGap:0};
 // 日本の祝日（振替休日を含む） 2024〜2027
@@ -237,7 +242,16 @@ let DB = store.get("db", {curveCh:{}, curvePrice:{}, roomType:{}});
 // curveCh[date][channelName] = {code, b:[13]} ; channel "合計" = 合計
 // curvePrice[date] = {bands:{label:[13]}, own:[13], area:[13]}
 // roomType[key] = {period, daily, typeCode, typeName, chCode, chName, planCode, planName, rooms, people, sales}
-let INV = store.get("inv", DEFAULT_INV);
+function normInv(list){
+  return (list||[]).map(i=>{
+    const nums = Array.isArray(i.nums)? i.nums.map(String) : [];
+    const o = {name:i.name||"", note:i.note||"", nums, ooo:(i.ooo||[]).map(String).filter(n=>nums.includes(n))};
+    if(!nums.length) o.count = Math.max(0, +i.count || +i.rooms || 0); // 客室番号なしの旧形式
+    return o;
+  });
+}
+let INV = normInv(store.get("inv_v2", DEFAULT_INV));
+const saveInv = () => store.set("inv_v2", INV);
 let RULES = Object.assign({}, DEFAULT_RULES, store.get("rules", {}));
 const saveDB = () => store.set("db", DB);
 
@@ -247,7 +261,12 @@ const num = s => { if(s==null) return 0; const v = parseFloat(String(s).replace(
 const yen = v => Math.round(v).toLocaleString("ja-JP");
 const pct = v => isFinite(v)? (v*100).toFixed(1)+"%" : "-";
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const totalRooms = () => INV.reduce((a,r)=>a+(+r.rooms||0),0);
+const physRooms = i => i.nums.length || i.count || 0;
+const sellRooms = i => physRooms(i) - i.ooo.length;
+const totalRooms = () => INV.reduce((a,i)=>a+sellRooms(i),0);   // 販売可能室数
+const totalPhys = () => INV.reduce((a,i)=>a+physRooms(i),0);
+const invOf = name => INV.find(i=>i.name===name);
+const splitNums = s => [...new Set(String(s).split(/[\s,、，・\/]+/).map(x=>x.trim()).filter(Boolean))];
 function parseDate(s){ const m = String(s).match(/(\d{4})[.\/-](\d{1,2})[.\/-](\d{1,2})/); return m? `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}` : null; }
 function dObj(iso){ const [y,m,d]=iso.split("-").map(Number); return new Date(y,m-1,d); }
 function isoOf(dt){ return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,"0")}-${String(dt.getDate()).padStart(2,"0")}`; }
@@ -437,7 +456,7 @@ function renderSummary(){
   const roomsSold = rtRooms || curveSold;
   const cap=N*nd;
   const k=[];
-  k.push(["販売室泊数", yen(roomsSold), `総室数 ${N}室 × ${nd}日 = ${yen(cap)}室泊`]);
+  k.push(["販売室泊数", yen(roomsSold), `販売可能 ${N}室（全${totalPhys()}室・故障中${totalPhys()-N}室）× ${nd}日 = ${yen(cap)}室泊`]);
   k.push(["稼働率（OCC）", pct(roomsSold/cap), rtRooms? "室タイプ別分析より":"ブッキングカーブより"]);
   if(rtSales){
     k.push(["売上", yen(rtSales)+"円", `人数 ${yen(rtPeople)}名`]);
@@ -490,15 +509,15 @@ function renderRooms(){
   const names=[...new Set([...INV.map(i=>i.name), ...Object.keys(by)])];
   let T={inv:0,rooms:0,sales:0,people:0};
   const body=names.map(n=>{
-    const inv=+(INV.find(i=>i.name===n)?.rooms||0), o=by[n]||{rooms:0,sales:0,people:0}, cap=inv*nd;
-    T.inv+=inv; T.rooms+=o.rooms; T.sales+=o.sales; T.people+=o.people;
+    const iv=invOf(n), inv=iv?sellRooms(iv):0, ooo=iv?iv.ooo.length:0, o=by[n]||{rooms:0,sales:0,people:0}, cap=inv*nd;
+    T.inv+=inv; T.ooo=(T.ooo||0)+ooo; T.rooms+=o.rooms; T.sales+=o.sales; T.people+=o.people;
     const occ=cap?o.rooms/cap:NaN;
-    return `<tr><td class="l">${esc(n)}${inv?"":' <span class="tag down">在庫未設定</span>'}</td><td>${inv}</td><td>${yen(o.rooms)}</td><td><div class="row" style="justify-content:flex-end;gap:6px"><div class="bar"><i style="width:${Math.min(100,(occ||0)*100)}%"></i></div>${pct(occ)}</div></td><td>${o.rooms?yen(o.sales/o.rooms):"-"}</td><td>${cap?yen(o.sales/cap):"-"}</td><td>${o.people?yen(o.sales/o.people):"-"}</td><td>${yen(o.sales)}</td></tr>`;
+    return `<tr><td class="l">${esc(n)}${inv?"":' <span class="tag down">在庫未設定</span>'}</td><td>${inv}</td><td>${ooo||""}</td><td>${yen(o.rooms)}</td><td><div class="row" style="justify-content:flex-end;gap:6px"><div class="bar"><i style="width:${Math.min(100,(occ||0)*100)}%"></i></div>${pct(occ)}</div></td><td>${o.rooms?yen(o.sales/o.rooms):"-"}</td><td>${cap?yen(o.sales/cap):"-"}</td><td>${o.people?yen(o.sales/o.people):"-"}</td><td>${yen(o.sales)}</td></tr>`;
   }).join("");
   const capT=T.inv*nd;
-  $("#tblRooms").innerHTML=`<tr><th class="l">室タイプ</th><th>室数</th><th>販売室泊</th><th>稼働率</th><th>ADR</th><th>RevPAR</th><th>1人単価</th><th>売上</th></tr>${body}
-   <tr style="font-weight:700"><td class="l">合計</td><td>${T.inv}</td><td>${yen(T.rooms)}</td><td>${pct(T.rooms/capT)}</td><td>${yen(T.sales/T.rooms)}</td><td>${yen(T.sales/capT)}</td><td>${yen(T.sales/T.people)}</td><td>${yen(T.sales)}</td></tr>`;
-  chart("chRooms",{type:"bar",data:{labels:names,datasets:[{label:"稼働率(%)",data:names.map(n=>{const inv=+(INV.find(i=>i.name===n)?.rooms||0);return inv?+((by[n]?.rooms||0)/(inv*nd)*100).toFixed(1):null;}),backgroundColor:css("--accent")}]},
+  $("#tblRooms").innerHTML=`<tr><th class="l">室タイプ</th><th>販売可能室数</th><th>故障中</th><th>販売室泊</th><th>稼働率</th><th>ADR</th><th>RevPAR</th><th>1人単価</th><th>売上</th></tr>${body}
+   <tr style="font-weight:700"><td class="l">合計</td><td>${T.inv}</td><td>${T.ooo||""}</td><td>${yen(T.rooms)}</td><td>${pct(T.rooms/capT)}</td><td>${yen(T.sales/T.rooms)}</td><td>${yen(T.sales/capT)}</td><td>${yen(T.sales/T.people)}</td><td>${yen(T.sales)}</td></tr>`;
+  chart("chRooms",{type:"bar",data:{labels:names,datasets:[{label:"稼働率(%)",data:names.map(n=>{const iv=invOf(n), inv=iv?sellRooms(iv):0;return inv?+((by[n]?.rooms||0)/(inv*nd)*100).toFixed(1):null;}),backgroundColor:css("--accent")}]},
     options:baseOpts({indexAxis:"y",plugins:{legend:{display:false}},scales:{x:{min:0,max:100}}})});
   // マトリクス
   const chs=[...new Set(rt.map(r=>r.chName))];
@@ -559,18 +578,27 @@ function renderReco(){
   const rt=roomRows(ym), nd=daysInMonth(ym);
   if(!rt.length){ $("#tblRecoRoom").innerHTML=`<tr><td class="l muted">この月の室タイプ別分析CSVがありません。</td></tr>`; return; }
   const by={}; rt.forEach(r=>{ const o=by[r.typeName] ||= {rooms:0,sales:0}; o.rooms+=r.rooms; o.sales+=r.sales; });
-  $("#tblRecoRoom").innerHTML=`<tr><th class="l">室タイプ</th><th>室数</th><th>稼働率</th><th>ADR</th><th class="l">推奨</th><th class="l">理由</th></tr>`+
-    INV.map(i=>{ const o=by[i.name]||{rooms:0,sales:0}; const occ=o.rooms/(i.rooms*nd);
+  $("#tblRecoRoom").innerHTML=`<tr><th class="l">室タイプ</th><th>販売可能室数</th><th>稼働率</th><th>ADR</th><th class="l">推奨</th><th class="l">理由</th></tr>`+
+    INV.map(i=>{ const o=by[i.name]||{rooms:0,sales:0}; const occ=o.rooms/(sellRooms(i)*nd);
       let act="keep", why="";
       if(occ>=RULES.roomHigh/100){ act="up"; why=`稼働率 ${pct(occ)}。ほぼ満室のため、料金を上げても売れる見込み`; }
       else if(occ<=RULES.roomLow/100){ act="down"; why=`稼働率 ${pct(occ)}。平日の値下げ・連泊割・販路の見直しを検討`; }
-      return `<tr><td class="l">${esc(i.name)}</td><td>${i.rooms}</td><td>${pct(occ)}</td><td>${o.rooms?yen(o.sales/o.rooms):"-"}</td><td class="l"><span class="tag ${act}">${{up:"↑ 値上げ",down:"↓ 値下げ・販促",keep:"→ 据え置き"}[act]}</span></td><td class="l small" style="white-space:normal">${why}</td></tr>`; }).join("");
+      return `<tr><td class="l">${esc(i.name)}</td><td>${sellRooms(i)}</td><td>${pct(occ)}</td><td>${o.rooms?yen(o.sales/o.rooms):"-"}</td><td class="l"><span class="tag ${act}">${{up:"↑ 値上げ",down:"↓ 値下げ・販促",keep:"→ 据え置き"}[act]}</span></td><td class="l small" style="white-space:normal">${why}</td></tr>`; }).join("");
 }
 
 function renderSettings(){
-  $("#tblInv").innerHTML=`<tr><th class="l">室タイプ名（TL-リンカーン）</th><th class="l">メモ</th><th>室数</th><th></th></tr>`+
-    INV.map((r,i)=>`<tr><td class="l"><input data-i="${i}" data-k="name" value="${esc(r.name)}" style="width:200px"></td><td class="l"><input data-i="${i}" data-k="note" value="${esc(r.note||"")}" style="width:160px"></td><td><input type="number" min="0" data-i="${i}" data-k="rooms" value="${r.rooms}"></td><td><button class="btn ghost" data-del="${i}">削除</button></td></tr>`).join("")+
-    `<tr style="font-weight:700"><td class="l">合計</td><td></td><td>${totalRooms()}室</td><td></td></tr>`;
+  $("#tblInv").innerHTML=`<tr><th class="l">室タイプ名（TL-リンカーン）／メモ</th><th class="l">客室番号（クリックで故障中を切り替え）</th><th>室数</th><th>故障中</th><th>販売可能</th><th></th></tr>`+
+    INV.map((r,i)=>`<tr style="vertical-align:top">
+      <td class="l"><input data-i="${i}" data-k="name" value="${esc(r.name)}" style="width:180px"><br><input data-i="${i}" data-k="note" value="${esc(r.note)}" placeholder="メモ" style="width:180px;margin-top:4px"></td>
+      <td class="l" style="white-space:normal;min-width:280px">
+        <input data-i="${i}" data-k="nums" value="${esc(r.nums.join(", "))}" placeholder="例：301, 302, 303" style="width:100%">
+        <div class="chips">${r.nums.map(n=>`<button class="chip ${r.ooo.includes(n)?"ooo":""}" data-ooo="${i}" data-n="${esc(n)}" title="${r.ooo.includes(n)?"故障中（クリックで販売可能に戻す）":"販売可能（クリックで故障中にする）"}">${esc(n)}</button>`).join("")}</div>
+      </td>
+      <td>${physRooms(r)}</td><td>${r.ooo.length||""}</td><td><b>${sellRooms(r)}</b></td>
+      <td><button class="btn ghost" data-del="${i}">削除</button></td></tr>`).join("")+
+    `<tr style="font-weight:700"><td class="l">合計</td><td></td><td>${totalPhys()}室</td><td>${totalPhys()-totalRooms()||""}</td><td>${totalRooms()}室</td><td></td></tr>`;
+  const oooList = INV.flatMap(i=>i.ooo);
+  $("#invNote").innerHTML = oooList.length? `故障中：${oooList.map(esc).join("、")}（${oooList.length}室）。稼働率は販売可能な ${totalRooms()}室 で計算しています。` : `稼働率は ${totalRooms()}室 で計算しています。`;
   const R=[["highOcc","値上げ推奨：稼働率（予測）がこの値以上","%"],["lowOcc","値下げ推奨：稼働率（予測）がこの値以下","%"],["lowLead","値下げ判定の対象：宿泊日のこの日数以上前（これより直前は直前割を提案）","日"],["roomHigh","室タイプ別 値上げ推奨：月の稼働率がこの値以上","%"],["roomLow","室タイプ別 値下げ推奨：月の稼働率がこの値以下","%"]];
   $("#tblRules").innerHTML=R.map(([k,l,u])=>`<tr><td class="l">${l}</td><td><input type="number" id="r_${k}" value="${RULES[k]}"> ${u}</td></tr>`).join("");
 }
@@ -606,11 +634,16 @@ drop.addEventListener("dragleave",()=>drop.classList.remove("hover"));
 drop.addEventListener("drop",e=>{e.preventDefault();drop.classList.remove("hover");handleFiles(e.dataTransfer.files);});
 $("#tblInv").addEventListener("change",e=>{
   const t=e.target; if(t.dataset.i==null) return;
-  INV[+t.dataset.i][t.dataset.k] = t.dataset.k==="rooms"? Math.max(0,+t.value||0) : t.value.trim();
-  store.set("inv",INV); renderSettings();
+  const it=INV[+t.dataset.i];
+  if(t.dataset.k==="nums"){ it.nums=splitNums(t.value); it.ooo=it.ooo.filter(n=>it.nums.includes(n)); delete it.count; }
+  else it[t.dataset.k]=t.value.trim();
+  saveInv(); renderSettings();
 });
-$("#tblInv").addEventListener("click",e=>{ const i=e.target.dataset.del; if(i==null) return; if(!confirm(`「${INV[i].name}」を削除しますか？`)) return; INV.splice(+i,1); store.set("inv",INV); renderSettings(); });
-$("#addRoom").addEventListener("click",()=>{ INV.push({name:"新しい室タイプ",rooms:1}); store.set("inv",INV); renderSettings(); });
+$("#tblInv").addEventListener("click",e=>{
+  const c=e.target.closest("[data-ooo]");
+  if(c){ const it=INV[+c.dataset.ooo], n=c.dataset.n; it.ooo = it.ooo.includes(n)? it.ooo.filter(x=>x!==n) : [...it.ooo,n]; saveInv(); renderSettings(); return; }
+  const i=e.target.dataset.del; if(i==null) return; if(!confirm(`「${INV[i].name}」を削除しますか？`)) return; INV.splice(+i,1); saveInv(); renderSettings(); });
+$("#addRoom").addEventListener("click",()=>{ INV.push({name:"新しい室タイプ",note:"",nums:[],ooo:[]}); saveInv(); renderSettings(); });
 $("#saveRules").addEventListener("click",()=>{ for(const k in DEFAULT_RULES){ const el=$("#r_"+k); if(el) RULES[k]=+el.value; } store.set("rules",RULES); alert("保存しました"); });
 $("#exportJson").addEventListener("click",()=>{
   const blob=new Blob([JSON.stringify({DB,INV,RULES})],{type:"application/json"});
@@ -618,8 +651,8 @@ $("#exportJson").addEventListener("click",()=>{
 });
 $("#importJson").addEventListener("change",async e=>{
   const f=e.target.files[0]; if(!f) return;
-  try{ const o=JSON.parse(await f.text()); if(o.DB) DB=o.DB; if(o.INV) INV=o.INV; if(o.RULES) RULES=Object.assign({},DEFAULT_RULES,o.RULES);
-    saveDB(); store.set("inv",INV); store.set("rules",RULES); refreshAll(true); alert("読み込みました"); }
+  try{ const o=JSON.parse(await f.text()); if(o.DB) DB=o.DB; if(o.INV) INV=normInv(o.INV); if(o.RULES) RULES=Object.assign({},DEFAULT_RULES,o.RULES);
+    saveDB(); saveInv(); store.set("rules",RULES); refreshAll(true); alert("読み込みました"); }
   catch(err){ alert("読み込めませんでした："+err.message); }
 });
 $("#clearData").addEventListener("click",()=>{ if(!confirm("取り込んだデータを全て削除します。よろしいですか？（客室在庫と推奨ルールは残ります）")) return; DB={curveCh:{},curvePrice:{},roomType:{}}; saveDB(); refreshAll(true); });
