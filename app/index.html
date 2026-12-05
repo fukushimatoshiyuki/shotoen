@@ -147,7 +147,7 @@ input[type=number]{width:90px}
 <section id="s-pms">
   <div class="kpis" id="pmsKpis"></div>
   <div class="panel"><h2>室タイプ別（PMS・全予約）</h2><div class="scroll"><table id="tblPmsType"></table></div>
-    <p class="small muted">PMSの部屋稼動率表から集計。電話・直接予約などTL-リンカーンを通らない予約も含みます。稼働率は故障中の部屋を除いて計算（故障中でもその月に使用実績があれば含めます）。金額はPMSの売上金額です。</p></div>
+    <p class="small muted">PMSの部屋稼動率表から集計。電話・直接予約などTL-リンカーンを通らない予約も含みます。稼働率は故障中の部屋を除いて計算（故障中でもその月に使用実績があれば含めます）。金額はPMSの売上金額（追加料理・飲み物などを含む）で、<b>料金判断には使わず売上の参考値</b>として表示しています。料金の判断はTL-リンカーンの料金で行います。</p></div>
   <div class="panel"><h2>部屋別</h2><div class="scroll"><table id="tblPmsRoom"></table></div></div>
 </section>
 
@@ -156,7 +156,8 @@ input[type=number]{width:90px}
   <div class="panel"><h2>月次推移（PMS・全予約）</h2>
     <div class="row small" style="margin-bottom:8px"><label>表示 <select id="trendMetric"><option value="occ">稼働率</option><option value="sales">売上</option><option value="adr">ADR（1室単価）</option><option value="revpar">RevPAR</option><option value="rm">販売室泊数</option></select></label></div>
     <div class="chartbox"><canvas id="chTrend"></canvas></div></div>
-  <div class="panel"><h2>月次一覧</h2><div class="scroll"><table id="tblTrend"></table></div></div>
+  <div class="panel"><h2>月次一覧</h2><div class="scroll"><table id="tblTrend"></table></div>
+    <p class="small muted">売上・ADR・RevPARはPMSの金額（追加料理などを含む参考値）。料金判断の基準は右端の「自社1人単価（TL）」です。</p></div>
   <div class="panel"><h2>室タイプ別 稼働率の推移</h2><div class="scroll"><table id="tblTrendType"></table></div></div>
 </section>
 
@@ -658,21 +659,24 @@ function renderReco(){
   const past = ds.length && ds[ds.length-1] < today;
   $("#recoNote").innerHTML = (past? `この月はすでに過ぎているため、<b>実績ベースの振り返り</b>（次に同じ時期・曜日の料金を決めるときの参考）を表示しています。`
     : `先の日付は、現在の販売室数と標準ブッキングカーブから最終室数を予測して判定しています。`)
-    + ` 判定基準：稼働率 ${RULES.highOcc}%以上で値上げ、${RULES.lowOcc}%以下で値下げ・販促（設定で変更できます）。`;
+    + ` 料金はTL-リンカーンの料金（自社平均単価・エリア平均単価）を基準にしています。判定基準：稼働率 ${RULES.highOcc}%以上で値上げ、${RULES.lowOcc}%以下で値下げ・販促（設定で変更できます）。`;
   const N=totalRooms();
   $("#tblReco").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th><th>残日数</th><th>販売室数</th><th>予測最終</th><th>予測稼働率</th><th>自社単価</th><th>エリア単価</th><th>差</th><th class="l">推奨</th><th class="l">理由</th></tr>`+
     ds.map(d=>{ const r=recommend(d); return `<tr><td class="l">${d.slice(5)}(${DOW[dObj(d).getDay()]})${HOLIDAYS.has(d)?"祝":""}</td><td class="l">${r.g}</td><td>${r.lead>0?r.lead+"日":"済"}</td><td>${r.otb??"-"}</td><td>${r.fc!=null?r.fc.toFixed(1):"-"}</td><td>${pct(r.fOcc)}</td><td>${r.own?yen(r.own):"-"}</td><td>${r.area?yen(r.area):"-"}</td><td class="${r.own-r.area>=0?"pos":"neg"}">${r.own&&r.area?(r.own-r.area>=0?"+":"")+yen(r.own-r.area):"-"}</td>
       <td class="l"><span class="tag ${r.act}">${{up:"↑ 値上げ",down:"↓ 値下げ・販促",keep:"→ 据え置き"}[r.act]}</span></td><td class="l small" style="white-space:normal;min-width:220px">${esc(r.why.join("／")||"")}${r.lead>0&&r.basis?`<div class="muted">${esc(r.basis)}</div>`:""}</td></tr>`; }).join("");
-  // 室タイプ
-  const rt=roomRows(ym), nd=daysInMonth(ym);
-  if(!rt.length){ $("#tblRecoRoom").innerHTML=`<tr><td class="l muted">この月の室タイプ別分析CSVがありません。</td></tr>`; return; }
-  const by={}; rt.forEach(r=>{ const o=by[r.typeName] ||= {rooms:0,sales:0}; o.rooms+=r.rooms; o.sales+=r.sales; });
-  $("#tblRecoRoom").innerHTML=`<tr><th class="l">室タイプ</th><th>販売可能室数</th><th>稼働率</th><th>ADR</th><th class="l">推奨</th><th class="l">理由</th></tr>`+
-    INV.map(i=>{ const o=by[i.name]||{rooms:0,sales:0}; const occ=o.rooms/(sellRooms(i)*nd);
+  // 室タイプ：稼働率は全予約（PMS）優先、料金はTL料金のみを使う
+  const rt=roomRows(ym), nd=daysInMonth(ym), P=pmsMonth(ym), LY=pmsMonth((+ym.slice(0,4)-1)+ym.slice(4));
+  if(!rt.length && !P){ $("#tblRecoRoom").innerHTML=`<tr><td class="l muted">この月の室タイプ別分析CSV・PMS部屋稼動率表がありません。</td></tr>`; return; }
+  const by={}; rt.forEach(r=>{ const o=by[r.typeName] ||= {rooms:0,sales:0,people:0}; o.rooms+=r.rooms; o.sales+=r.sales; o.people+=r.people; });
+  const occOf=(Q,i)=>{ const t=Q?.types[i.name]; return t&&t.rooms? t.rm/(t.rooms*Q.days) : null; };
+  $("#tblRecoRoom").innerHTML=`<tr><th class="l">室タイプ</th><th>販売可能室数</th><th>稼働率</th><th>前年同月</th><th>ADR（TL料金）</th><th>1人単価（TL料金）</th><th class="l">推奨</th><th class="l">理由</th></tr>`+
+    INV.map(i=>{ const o=by[i.name]||{rooms:0,sales:0,people:0};
+      const occ = P? occOf(P,i) : o.rooms/(sellRooms(i)*nd), lyo=occOf(LY,i);
       let act="keep", why="";
-      if(occ>=RULES.roomHigh/100){ act="up"; why=`稼働率 ${pct(occ)}。ほぼ満室のため、料金を上げても売れる見込み`; }
+      if(occ>=RULES.roomHigh/100){ act="up"; why=`稼働率 ${pct(occ)}。ほぼ満室のため、TL料金を上げても売れる見込み`; }
       else if(occ<=RULES.roomLow/100){ act="down"; why=`稼働率 ${pct(occ)}。平日の値下げ・連泊割・販路の見直しを検討`; }
-      return `<tr><td class="l">${esc(i.name)}</td><td>${sellRooms(i)}</td><td>${pct(occ)}</td><td>${o.rooms?yen(o.sales/o.rooms):"-"}</td><td class="l"><span class="tag ${act}">${{up:"↑ 値上げ",down:"↓ 値下げ・販促",keep:"→ 据え置き"}[act]}</span></td><td class="l small" style="white-space:normal">${why}</td></tr>`; }).join("");
+      return `<tr><td class="l">${esc(i.name)}</td><td>${sellRooms(i)}</td><td>${pct(occ)}</td><td>${lyo==null?"-":pct(lyo)}</td><td>${o.rooms?yen(o.sales/o.rooms):"-"}</td><td>${o.people?yen(o.sales/o.people):"-"}</td><td class="l"><span class="tag ${act}">${{up:"↑ 値上げ",down:"↓ 値下げ・販促",keep:"→ 据え置き"}[act]}</span></td><td class="l small" style="white-space:normal">${why}</td></tr>`; }).join("")
+    + `<tr><td class="l small muted" colspan="8" style="white-space:normal">稼働率は${P?"PMS部屋稼動率表（電話・直接予約を含む全予約）":"室タイプ別分析（TL）"}から計算。料金はすべてTL-リンカーンの料金で、PMSの金額（追加料理などを含む）は料金判断に使っていません。${rt.length?"":"この月の室タイプ別分析CSVが無いため、TL料金の列は空欄です。"}</td></tr>`;
 }
 
 /* ===== PMS集計 ===== */
