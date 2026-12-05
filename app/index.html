@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>松涛園 レベニューコントロール</title>
 <script src="vendor/chart.umd.min.js"></script>
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/pdf.worker.min.js"></script>
 <style>
 :root{
   --bg:#f6f5f2; --panel:#fff; --ink:#1f2328; --muted:#6b7078; --line:#e3e1dc;
@@ -97,7 +99,9 @@ input[type=number]{width:90px}
   <button data-s="import" class="on">データ取込</button>
   <button data-s="summary">概要</button>
   <button data-s="calendar">日別カレンダー</button>
-  <button data-s="rooms">室タイプ別</button>
+  <button data-s="pms">部屋別実績（PMS）</button>
+  <button data-s="trend">月次推移</button>
+  <button data-s="rooms">室タイプ別（TL）</button>
   <button data-s="channels">販路別</button>
   <button data-s="pace">ペース分析</button>
   <button data-s="reco">料金推奨</button>
@@ -110,8 +114,8 @@ input[type=number]{width:90px}
   <div class="panel">
     <h2>TL-リンカーンのCSVを読み込む</h2>
     <div id="drop" class="drop">ここにCSVをドラッグ＆ドロップ（複数可）<br><span class="small">またはクリックしてファイルを選択</span></div>
-    <input id="file" type="file" accept=".csv" multiple hidden>
-    <p class="small muted">対応形式：統計表示画面の「ブッキングカーブ（販売先別）」「ブッキングカーブ（単価別）」「室タイプ別分析」。月ごとに何回取り込んでも、同じ日・同じ販路のデータは上書きされます。データはこのブラウザ内だけに保存され、外部には送信されません。</p>
+    <input id="file" type="file" accept=".csv,.pdf" multiple hidden>
+    <p class="small muted">対応形式：TL-リンカーン統計表示画面のCSV「ブッキングカーブ（販売先別）」「ブッキングカーブ（単価別）」「室タイプ別分析」と、PMSの帳票PDF「部屋稼動率表」（通常版・金額表示版）。月ごとに何回取り込んでも、同じ日・同じ販路のデータは上書きされます。データはこのブラウザ内だけに保存され、外部には送信されません。</p>
     <div id="importLog" class="small"></div>
   </div>
   <div class="panel">
@@ -137,6 +141,23 @@ input[type=number]{width:90px}
     <div id="cal" class="cal"></div>
     <p class="small muted">各マス：販売室数／販売可能室数（故障中を除く）、稼働率、自社の1人単価（エリア平均との差）。祝日・休前日はアプリ内の祝日表で判定しています。</p>
   </div>
+</section>
+
+<!-- PMS部屋別 -->
+<section id="s-pms">
+  <div class="kpis" id="pmsKpis"></div>
+  <div class="panel"><h2>室タイプ別（PMS・全予約）</h2><div class="scroll"><table id="tblPmsType"></table></div>
+    <p class="small muted">PMSの部屋稼動率表から集計。電話・直接予約などTL-リンカーンを通らない予約も含みます。稼働率は故障中の部屋を除いて計算（故障中でもその月に使用実績があれば含めます）。金額はPMSの売上金額です。</p></div>
+  <div class="panel"><h2>部屋別</h2><div class="scroll"><table id="tblPmsRoom"></table></div></div>
+</section>
+
+<!-- 月次推移 -->
+<section id="s-trend">
+  <div class="panel"><h2>月次推移（PMS・全予約）</h2>
+    <div class="row small" style="margin-bottom:8px"><label>表示 <select id="trendMetric"><option value="occ">稼働率</option><option value="sales">売上</option><option value="adr">ADR（1室単価）</option><option value="revpar">RevPAR</option><option value="rm">販売室泊数</option></select></label></div>
+    <div class="chartbox"><canvas id="chTrend"></canvas></div></div>
+  <div class="panel"><h2>月次一覧</h2><div class="scroll"><table id="tblTrend"></table></div></div>
+  <div class="panel"><h2>室タイプ別 稼働率の推移</h2><div class="scroll"><table id="tblTrendType"></table></div></div>
 </section>
 
 <!-- 室タイプ -->
@@ -239,6 +260,7 @@ const store = {
   set(k,v){ try{ localStorage.setItem("shotoen_rm_"+k, JSON.stringify(v)); return true; }catch(e){ return false; } }
 };
 let DB = store.get("db", {curveCh:{}, curvePrice:{}, roomType:{}});
+DB.pms ||= {}; // pms[ym] = {days, rooms:{"301":{cap,pp,rm,sales,adr,revpar,ly_pp,ly_rm}}}
 // curveCh[date][channelName] = {code, b:[13]} ; channel "合計" = 合計
 // curvePrice[date] = {bands:{label:[13]}, own:[13], area:[13]}
 // roomType[key] = {period, daily, typeCode, typeName, chCode, chName, planCode, planName, rooms, people, sales}
@@ -351,10 +373,65 @@ function importText(text, fname){
   if(title.includes("単価別予約分析")) return `${fname}：単価別予約分析は「ブッキングカーブ（単価別）」と同じ内容のため、取り込みは不要です（スキップ）`;
   return `${fname}：対応していない形式です（${esc(title)}）`;
 }
+/* PMS 部屋稼動率表 PDF */
+const ZEN = s => s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+async function importPmsPdf(buf, fname){
+  if(typeof pdfjsLib==="undefined") return `${fname}：PDF読込部品（vendor/pdf.min.js）がありません`;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+  const doc = await pdfjsLib.getDocument({data:buf, isEvalSupported:false}).promise;
+  let ym=null, days=null, isAmt=false, title="";
+  const rooms={};
+  for(let pn=1; pn<=doc.numPages; pn++){
+    const page=await doc.getPage(pn);
+    const items=(await page.getTextContent()).items.filter(i=>i.str.trim()).map(i=>({s:ZEN(i.str.trim()), x0:i.transform[4], x1:i.transform[4]+i.width, y:i.transform[5]}));
+    const all=items.map(i=>i.s).join(" ");
+    title+=all.slice(0,200);
+    if(!ym){ const m=all.match(/(\d{2})\/(\d{2})\/(\d{2})（/); if(m) ym=`20${m[1]}-${m[2]}`; }
+    if(all.includes("rev.PAR")) isAmt=true;
+    const dl=items.find(i=>i.s.startsWith("当月稼動日数"));
+    if(dl && !days){ const v=items.filter(i=>/^\d+$/.test(i.s) && Math.abs(i.y-dl.y)<2 && i.x0>dl.x0).sort((a,b)=>a.x0-b.x0)[0]; if(v) days=+v.s; }
+    // 行にまとめる
+    const rows=[]; [...items].sort((a,b)=>b.y-a.y).forEach(it=>{ const r=rows.find(r=>Math.abs(r.y-it.y)<2.5); r? r.items.push(it) : rows.push({y:it.y, items:[it]}); });
+    const hdrRow=rows.find(r=>r.items.some(i=>i.s==="定員"));
+    if(!hdrRow) continue;
+    const H=hdrRow.items.filter(i=>/^(定員|人員|部屋|稼働|稼動|稼働率|収容率|前期比|rev\.PAR|ADR|金額)$/.test(i.s)).sort((a,b)=>a.x0-b.x0);
+    for(const r of rows){
+      const its=r.items.sort((a,b)=>a.x0-b.x0);
+      const name=its[0].s;
+      if(!/^\d{3}$/.test(name)) continue;
+      const col={};
+      for(const it of its.slice(1)){
+        if(!/^[\d,.]+$/.test(it.s)) continue;
+        let j=0, best=1e9; H.forEach((h,k)=>{ const d=Math.abs(h.x1-it.x1); if(d<best){best=d;j=k;} });
+        col[j]=parseFloat(it.s.replace(/,/g,""));
+      }
+      const o=rooms[name]={cap:col[0]||0};
+      if(isAmt) Object.assign(o,{pp:col[7]||0, rm:col[8]||0, revpar:col[10]||0, adr:col[11]||0, sales:col[12]||0});
+      else Object.assign(o,{pp:col[4]||0, rm:col[6]||0, ly_pp:col[8]||0, ly_rm:col[10]||0});
+    }
+  }
+  if(!ym || !Object.keys(rooms).length) return `${fname}：部屋稼動率表として読み取れませんでした`;
+  const M = DB.pms[ym] ||= {rooms:{}};
+  if(days) M.days=days;
+  for(const [r,o] of Object.entries(rooms)){
+    const t = M.rooms[r] ||= {};
+    // 金額版と通常版で共通の項目は上書き、固有の項目はそれぞれ保持
+    Object.assign(t, o);
+  }
+  if(isAmt) M.hasAmt=true; else M.hasLy=true;
+  const rm=Object.values(rooms).reduce((a,o)=>a+(o.rm||0),0);
+  return `${fname}：PMS部屋稼動率表${isAmt?"（金額表示）":""} ${ym} ／ ${Object.keys(rooms).length}室・販売${rm}室泊 を取り込みました`;
+}
+
 async function handleFiles(files){
   const log=[];
   for(const f of files){
-    try{ log.push(importText(decode(await f.arrayBuffer()), f.name)); }
+    try{
+      const buf=await f.arrayBuffer();
+      const head=new Uint8Array(buf.slice(0,5));
+      if(String.fromCharCode(...head)==="%PDF-") log.push(await importPmsPdf(buf, f.name));
+      else log.push(importText(decode(buf), f.name));
+    }
     catch(e){ log.push(`${f.name}：読み込みエラー ${e.message}`); }
   }
   const ok = saveDB();
@@ -369,6 +446,7 @@ function months(){
   Object.keys(DB.curveCh).forEach(d=>s.add(d.slice(0,7)));
   Object.keys(DB.curvePrice).forEach(d=>s.add(d.slice(0,7)));
   Object.values(DB.roomType).forEach(r=>s.add(r.period.slice(0,7)));
+  Object.keys(DB.pms).forEach(m=>s.add(m));
   return [...s].sort();
 }
 function datesOfMonth(ym){ const n=daysInMonth(ym); return Array.from({length:n},(_,i)=>`${ym}-${String(i+1).padStart(2,"0")}`); }
@@ -441,9 +519,10 @@ function renderStatus(){
     const ds=datesOfMonth(m);
     const c=ds.filter(d=>DB.curveCh[d]).length, p=ds.filter(d=>DB.curvePrice[d]).length;
     const rt=roomRows(m); const daily=rt.some(r=>r.daily);
-    return `<tr><td class="l">${m}</td><td>${c? c+"日":"—"}</td><td>${p? p+"日":"—"}</td><td>${rt.length? rt.length+"行"+(daily?"（日単位）":"（月単位）"):"—"}</td></tr>`;
+    const pm=DB.pms[m];
+    return `<tr><td class="l">${m}</td><td>${c? c+"日":"—"}</td><td>${p? p+"日":"—"}</td><td>${rt.length? rt.length+"行"+(daily?"（日単位）":"（月単位）"):"—"}</td><td>${pm? [pm.hasAmt?"金額":"",pm.hasLy?"前年比":""].filter(Boolean).join("・"):"—"}</td></tr>`;
   }).join("");
-  $("#dataStatus").innerHTML = ms.length? `<div class="scroll"><table><tr><th class="l">月</th><th>ブッキングカーブ（販売先別）</th><th>ブッキングカーブ（単価別）</th><th>室タイプ別分析</th></tr>${rows}</table></div>` : "まだデータがありません。";
+  $("#dataStatus").innerHTML = ms.length? `<div class="scroll"><table><tr><th class="l">月</th><th>ブッキングカーブ（販売先別）</th><th>ブッキングカーブ（単価別）</th><th>室タイプ別分析</th><th>PMS部屋稼動率表</th></tr>${rows}</table></div>` : "まだデータがありません。";
 }
 
 function renderSummary(){
@@ -456,6 +535,8 @@ function renderSummary(){
   const roomsSold = rtRooms || curveSold;
   const cap=N*nd;
   const k=[];
+  const pm=pmsMonth(ym);
+  if(pm) k.push(["全予約の稼働率（PMS）", pct(pm.occ), `${yen(pm.rm)}室泊・売上 ${yen(pm.sales/10000)}万円${pm.lyRm?`・前年比 ${pct(pm.rm/pm.lyRm)}`:""}`]);
   k.push(["販売室泊数", yen(roomsSold), `販売可能 ${N}室（全${totalPhys()}室・故障中${totalPhys()-N}室）× ${nd}日 = ${yen(cap)}室泊`]);
   k.push(["稼働率（OCC）", pct(roomsSold/cap), rtRooms? "室タイプ別分析より":"ブッキングカーブより"]);
   if(rtSales){
@@ -586,6 +667,75 @@ function renderReco(){
       return `<tr><td class="l">${esc(i.name)}</td><td>${sellRooms(i)}</td><td>${pct(occ)}</td><td>${o.rooms?yen(o.sales/o.rooms):"-"}</td><td class="l"><span class="tag ${act}">${{up:"↑ 値上げ",down:"↓ 値下げ・販促",keep:"→ 据え置き"}[act]}</span></td><td class="l small" style="white-space:normal">${why}</td></tr>`; }).join("");
 }
 
+/* ===== PMS集計 ===== */
+function roomTypeOf(num){ return INV.find(i=>i.nums.includes(num)); }
+function pmsMonth(ym){
+  const M=DB.pms[ym]; if(!M) return null;
+  const days=M.days||daysInMonth(ym);
+  let rm=0, pp=0, sales=0, lyRm=0, lyPp=0, capRooms=0;
+  const types={}, rooms=[];
+  const known=new Set(INV.flatMap(i=>i.nums));
+  const allNums=[...new Set([...known, ...Object.keys(M.rooms)])].sort();
+  for(const n of allNums){
+    const o=M.rooms[n]||{}; const it=roomTypeOf(n);
+    const ooo = it? it.ooo.includes(n) : false;
+    const avail = !ooo || (o.rm||0)>0;
+    if(avail) capRooms++;
+    rm+=o.rm||0; pp+=o.pp||0; sales+=o.sales||0; lyRm+=o.ly_rm||0; lyPp+=o.ly_pp||0;
+    const tn=it? it.name : "（室タイプ未設定）";
+    const t=types[tn] ||= {rooms:0, rm:0, pp:0, sales:0, lyRm:0};
+    if(avail) t.rooms++; t.rm+=o.rm||0; t.pp+=o.pp||0; t.sales+=o.sales||0; t.lyRm+=o.ly_rm||0;
+    rooms.push({n, type:tn, ooo, avail, cap:o.cap||0, rm:o.rm||0, pp:o.pp||0, sales:o.sales||0, lyRm:o.ly_rm||0, has:!!M.rooms[n]});
+  }
+  // 前年同月：通常版の前期同月が無ければ、前年同月のPMSデータから
+  const ly = DB.pms[(+ym.slice(0,4)-1)+ym.slice(4)];
+  if(!lyRm && ly) lyRm=Object.values(ly.rooms).reduce((a,o)=>a+(o.rm||0),0);
+  const lySales = ly? Object.values(ly.rooms).reduce((a,o)=>a+(o.sales||0),0) : 0;
+  const cap=capRooms*days;
+  return {ym, days, rm, pp, sales, lyRm, lySales, capRooms, cap, occ:cap?rm/cap:NaN, adr:rm?sales/rm:NaN, revpar:cap?sales/cap:NaN, types, rooms, hasAmt:!!M.hasAmt};
+}
+const yoy = (a,b) => b? `<span class="${a>=b?"pos":"neg"}">${a>=b?"+":""}${((a/b-1)*100).toFixed(1)}%</span>` : "-";
+
+function renderPms(){
+  const ym=curMonth(); const P=ym&&pmsMonth(ym);
+  if(!P){ $("#pmsKpis").innerHTML=""; ["#tblPmsType","#tblPmsRoom"].forEach(s=>$(s).innerHTML=`<tr><td class="l muted">この月のPMS部屋稼動率表がありません。「データ取込」からPDFを読み込んでください。</td></tr>`); return; }
+  const k=[
+    ["稼働率", pct(P.occ), `${P.capRooms}室 × ${P.days}日 = ${yen(P.cap)}室泊`],
+    ["販売室泊数", yen(P.rm), P.lyRm? `前年同月 ${yen(P.lyRm)}（${yoy(P.rm,P.lyRm)}）`:"前年データなし"],
+    ["人数", yen(P.pp)+"名", `1室あたり ${(P.pp/P.rm).toFixed(2)}名`],
+  ];
+  if(P.hasAmt){
+    k.push(["売上", yen(P.sales)+"円", P.lySales? `前年同月 ${yen(P.lySales)}円（${yoy(P.sales,P.lySales)}）`:""]);
+    k.push(["ADR（1室単価）", yen(P.adr)+"円", `1人単価 ${yen(P.sales/P.pp)}円`]);
+    k.push(["RevPAR", yen(P.revpar)+"円", "売上 ÷ 販売可能室泊数"]);
+  }
+  $("#pmsKpis").innerHTML=k.map(([l,v,s])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+  const T=Object.entries(P.types);
+  $("#tblPmsType").innerHTML=`<tr><th class="l">室タイプ</th><th>販売可能室数</th><th>販売室泊</th><th>稼働率</th><th>前年同月</th><th>人数</th>${P.hasAmt?"<th>ADR</th><th>RevPAR</th><th>売上</th><th>売上構成比</th>":""}</tr>`+
+    T.map(([n,t])=>{ const cap=t.rooms*P.days, occ=cap?t.rm/cap:NaN; return `<tr><td class="l">${esc(n)}</td><td>${t.rooms}</td><td>${yen(t.rm)}</td><td><div class="row" style="justify-content:flex-end;gap:6px"><div class="bar"><i style="width:${Math.min(100,(occ||0)*100)}%"></i></div>${pct(occ)}</div></td><td>${t.lyRm?yoy(t.rm,t.lyRm):"-"}</td><td>${yen(t.pp)}</td>${P.hasAmt?`<td>${t.rm?yen(t.sales/t.rm):"-"}</td><td>${cap?yen(t.sales/cap):"-"}</td><td>${yen(t.sales)}</td><td>${pct(t.sales/P.sales)}</td>`:""}</tr>`; }).join("")+
+    `<tr style="font-weight:700"><td class="l">合計</td><td>${P.capRooms}</td><td>${yen(P.rm)}</td><td>${pct(P.occ)}</td><td>${P.lyRm?yoy(P.rm,P.lyRm):"-"}</td><td>${yen(P.pp)}</td>${P.hasAmt?`<td>${yen(P.adr)}</td><td>${yen(P.revpar)}</td><td>${yen(P.sales)}</td><td>100%</td>`:""}</tr>`;
+  $("#tblPmsRoom").innerHTML=`<tr><th class="l">部屋</th><th class="l">室タイプ</th><th>定員</th><th>販売室泊</th><th>稼働率</th><th>前年同月</th><th>人数</th><th>定員稼働</th>${P.hasAmt?"<th>ADR</th><th>売上</th>":""}</tr>`+
+    P.rooms.map(r=>{ const occ=r.rm/P.days; return `<tr style="${r.avail?"":"opacity:.5"}"><td class="l">${esc(r.n)}${r.ooo?' <span class="tag down">故障中</span>':""}</td><td class="l">${esc(r.type)}</td><td>${r.cap||"-"}</td><td>${r.rm}</td><td><div class="row" style="justify-content:flex-end;gap:6px"><div class="bar"><i style="width:${Math.min(100,occ*100)}%"></i></div>${pct(occ)}</div></td><td>${r.lyRm?r.lyRm:"-"}</td><td>${r.pp}</td><td title="人数 ÷（定員 × 販売室泊）">${r.cap&&r.rm?pct(r.pp/(r.cap*r.rm)):"-"}</td>${P.hasAmt?`<td>${r.rm?yen(r.sales/r.rm):"-"}</td><td>${yen(r.sales)}</td>`:""}</tr>`; }).join("");
+}
+
+function renderTrend(){
+  const ms=Object.keys(DB.pms).sort(); 
+  if(!ms.length){ $("#tblTrend").innerHTML=`<tr><td class="l muted">PMS部屋稼動率表がまだありません。</td></tr>`; $("#tblTrendType").innerHTML=""; return; }
+  const P=ms.map(pmsMonth), metric=$("#trendMetric").value;
+  const val=(p)=>p? ({occ:p.occ*100, sales:p.hasAmt?p.sales:null, adr:p.hasAmt?p.adr:null, revpar:p.hasAmt?p.revpar:null, rm:p.rm})[metric] : null;
+  const lyOf=m=>pmsMonth((+m.slice(0,4)-1)+m.slice(4));
+  const label=m=>`${m.slice(2,4)}/${+m.slice(5)}`;
+  chart("chTrend",{type:"bar",data:{labels:ms.map(label),datasets:[
+    {type:"bar",label:"当年",data:P.map(val),backgroundColor:css("--accent")},
+    {type:"line",label:"前年同月",data:ms.map(m=>val(lyOf(m))),borderColor:css("--muted"),backgroundColor:css("--muted"),borderDash:[5,4],pointRadius:3,spanGaps:false}
+  ]},options:baseOpts({scales:{y:{beginAtZero:true,ticks:{callback:v=>metric==="occ"?v+"%":yen(v)}}}})});
+  $("#tblTrend").innerHTML=`<tr><th class="l">月</th><th>日数</th><th>販売可能室</th><th>販売室泊</th><th>稼働率</th><th>前年比（室泊）</th><th>人数</th><th>売上</th><th>前年比（売上）</th><th>ADR</th><th>RevPAR</th></tr>`+
+    P.map(p=>`<tr><td class="l">${p.ym}</td><td>${p.days}</td><td>${p.capRooms}</td><td>${yen(p.rm)}</td><td>${pct(p.occ)}</td><td>${p.lyRm?yoy(p.rm,p.lyRm):"-"}</td><td>${yen(p.pp)}</td><td>${p.hasAmt?yen(p.sales):"-"}</td><td>${p.hasAmt&&p.lySales?yoy(p.sales,p.lySales):"-"}</td><td>${p.hasAmt?yen(p.adr):"-"}</td><td>${p.hasAmt?yen(p.revpar):"-"}</td></tr>`).join("");
+  const tn=[...new Set(P.flatMap(p=>Object.keys(p.types)))];
+  $("#tblTrendType").innerHTML=`<tr><th class="l">室タイプ</th>${ms.map(m=>`<th>${label(m)}</th>`).join("")}</tr>`+
+    tn.map(n=>`<tr><td class="l">${esc(n)}</td>${P.map(p=>{ const t=p.types[n]; const o=t&&t.rooms? t.rm/(t.rooms*p.days):null; return `<td style="background:${heat(o)};${o>=0.6?"color:#fff":""}">${o==null?"-":Math.round(o*100)+"%"}</td>`; }).join("")}</tr>`).join("");
+}
+
 function renderSettings(){
   $("#tblInv").innerHTML=`<tr><th class="l">室タイプ名（TL-リンカーン）／メモ</th><th class="l">客室番号（クリックで故障中を切り替え）</th><th>室数</th><th>故障中</th><th>販売可能</th><th></th></tr>`+
     INV.map((r,i)=>`<tr style="vertical-align:top">
@@ -613,7 +763,7 @@ function refreshAll(resetMonth){
 }
 function renderSection(s){
   try{
-    ({summary:renderSummary,calendar:renderCalendar,rooms:renderRooms,channels:renderChannels,pace:renderPace,reco:renderReco})[s]?.();
+    ({summary:renderSummary,calendar:renderCalendar,rooms:renderRooms,pms:renderPms,trend:renderTrend,channels:renderChannels,pace:renderPace,reco:renderReco})[s]?.();
   }catch(e){ console.error(e); }
 }
 
@@ -626,6 +776,7 @@ $("#nav").addEventListener("click",e=>{
 });
 $("#monthSel").addEventListener("change",()=>renderSection(document.querySelector("nav button.on").dataset.s));
 $("#paceRange").addEventListener("change",renderPace);
+$("#trendMetric").addEventListener("change",renderTrend);
 const drop=$("#drop");
 drop.addEventListener("click",()=>$("#file").click());
 $("#file").addEventListener("change",e=>handleFiles(e.target.files));
@@ -651,11 +802,11 @@ $("#exportJson").addEventListener("click",()=>{
 });
 $("#importJson").addEventListener("change",async e=>{
   const f=e.target.files[0]; if(!f) return;
-  try{ const o=JSON.parse(await f.text()); if(o.DB) DB=o.DB; if(o.INV) INV=normInv(o.INV); if(o.RULES) RULES=Object.assign({},DEFAULT_RULES,o.RULES);
+  try{ const o=JSON.parse(await f.text()); if(o.DB){ DB=o.DB; DB.pms ||= {}; } if(o.INV) INV=normInv(o.INV); if(o.RULES) RULES=Object.assign({},DEFAULT_RULES,o.RULES);
     saveDB(); saveInv(); store.set("rules",RULES); refreshAll(true); alert("読み込みました"); }
   catch(err){ alert("読み込めませんでした："+err.message); }
 });
-$("#clearData").addEventListener("click",()=>{ if(!confirm("取り込んだデータを全て削除します。よろしいですか？（客室在庫と推奨ルールは残ります）")) return; DB={curveCh:{},curvePrice:{},roomType:{}}; saveDB(); refreshAll(true); });
+$("#clearData").addEventListener("click",()=>{ if(!confirm("取り込んだデータを全て削除します。よろしいですか？（客室在庫と推奨ルールは残ります）")) return; DB={curveCh:{},curvePrice:{},roomType:{},pms:{}}; saveDB(); refreshAll(true); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change",()=>renderSection(document.querySelector("nav button.on").dataset.s));
 
 refreshAll(true);
