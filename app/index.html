@@ -450,8 +450,16 @@ function months(){
   return [...s].sort();
 }
 function datesOfMonth(ym){ const n=daysInMonth(ym); return Array.from({length:n},(_,i)=>`${ym}-${String(i+1).padStart(2,"0")}`); }
-function sold(d){ const c=DB.curveCh[d]; if(!c) return null; if(c["合計"]) return c["合計"].b[0]; return Object.values(c).reduce((a,x)=>a+x.b[0],0); }
-function curveTotal(d){ const c=DB.curveCh[d]; if(!c) return null; if(c["合計"]) return c["合計"].b; const t=Array(13).fill(0); Object.values(c).forEach(x=>x.b.forEach((v,i)=>t[i]+=v)); return t; }
+// 販売先別が無い日は、単価別（価格帯の合計＝ネット全体の販売室数）で代用。価格帯の行が無い日は0室。
+const hasCurve = d => !!(DB.curveCh[d] || DB.curvePrice[d]);
+function curveTotal(d){
+  const c=DB.curveCh[d];
+  if(c){ if(c["合計"]) return c["合計"].b; const t=Array(13).fill(0); Object.values(c).forEach(x=>x.b.forEach((v,i)=>t[i]+=v)); return t; }
+  const p=DB.curvePrice[d]; if(!p) return null;
+  const t=Array(13).fill(0); Object.values(p.bands||{}).forEach(b=>b.forEach((v,i)=>t[i]+=v)); return t;
+}
+function sold(d){ const t=curveTotal(d); return t? t[0] : null; }
+const lyDate = d => addDays(d,-364); // 前年同曜日
 function roomRows(ym){ return Object.values(DB.roomType).filter(r=>r.period.slice(0,7)===ym); }
 function bucketForLead(lead){ let k=0; BUCKET_DAYS.forEach((d,i)=>{ if(lead>=d) k=i; }); return k; }
 
@@ -459,7 +467,7 @@ function bucketForLead(lead){ let k=0; BUCKET_DAYS.forEach((d,i)=>{ if(lead>=d) 
 function paceProfile(range, ym){
   const today=todayIso();
   const res={};
-  for(const d of Object.keys(DB.curveCh)){
+  for(const d of new Set([...Object.keys(DB.curveCh),...Object.keys(DB.curvePrice)])){
     if(d>=today) continue; // 確定済みの日のみ
     if(range==="month" && d.slice(0,7)!==ym) continue;
     const t=curveTotal(d); if(!t||t[0]<=0) continue;
@@ -637,15 +645,15 @@ function renderPace(){
     options:baseOpts({scales:{y:{min:0,max:110,title:{display:true,text:"最終室数に対する%"}}}})});
   $("#tblPace").innerHTML=`<tr><th class="l">区分</th>${order.map(i=>`<th>${BUCKETS[i]}</th>`).join("")}</tr>`+
     groups.map(g=>`<tr><td class="l">${g}</td>${order.map(i=>`<td>${pct(prof[g].ratio[i])}</td>`).join("")}</tr>`).join("");
-  const ds=datesOfMonth(ym).filter(d=>DB.curveCh[d]);
+  const ds=datesOfMonth(ym).filter(hasCurve);
   const cols=[12,11,10,9,8,7,0];
-  $("#tblPick").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th>${cols.map(i=>`<th>${BUCKETS[i]}</th>`).join("")}<th>28日前→当日 増加</th></tr>`+
-    ds.map(d=>{ const t=curveTotal(d); return `<tr><td class="l">${d.slice(5)}(${DOW[dObj(d).getDay()]})</td><td class="l">${dayType(d)}</td>${cols.map(i=>`<td>${t[i]}</td>`).join("")}<td>${t[0]-t[10]>=0?"+":""}${t[0]-t[10]}</td></tr>`; }).join("");
+  $("#tblPick").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th>${cols.map(i=>`<th>${BUCKETS[i]}</th>`).join("")}<th>28日前→当日 増加</th><th>前年同曜日（最終）</th><th>前年差</th></tr>`+
+    ds.map(d=>{ const t=curveTotal(d), ly=curveTotal(lyDate(d)); const df=ly? t[0]-ly[0] : null; return `<tr><td class="l">${d.slice(5)}(${DOW[dObj(d).getDay()]})${HOLIDAYS.has(d)?"祝":""}</td><td class="l">${dayType(d)}</td>${cols.map(i=>`<td>${t[i]}</td>`).join("")}<td>${t[0]-t[10]>=0?"+":""}${t[0]-t[10]}</td><td>${ly?`${ly[0]}<span class="muted small">（${lyDate(d).slice(5)}）</span>`:"-"}</td><td class="${df==null?"":df>=0?"pos":"neg"}">${df==null?"-":(df>=0?"+":"")+df}</td></tr>`; }).join("");
 }
 
 function renderReco(){
   const ym=curMonth(); if(!ym) return;
-  const ds=datesOfMonth(ym).filter(d=>DB.curveCh[d]);
+  const ds=datesOfMonth(ym).filter(hasCurve);
   const today=todayIso();
   const past = ds.length && ds[ds.length-1] < today;
   $("#recoNote").innerHTML = (past? `この月はすでに過ぎているため、<b>実績ベースの振り返り</b>（次に同じ時期・曜日の料金を決めるときの参考）を表示しています。`
@@ -718,6 +726,14 @@ function renderPms(){
     P.rooms.map(r=>{ const occ=r.rm/P.days; return `<tr style="${r.avail?"":"opacity:.5"}"><td class="l">${esc(r.n)}${r.ooo?' <span class="tag down">故障中</span>':""}</td><td class="l">${esc(r.type)}</td><td>${r.cap||"-"}</td><td>${r.rm}</td><td><div class="row" style="justify-content:flex-end;gap:6px"><div class="bar"><i style="width:${Math.min(100,occ*100)}%"></i></div>${pct(occ)}</div></td><td>${r.lyRm?r.lyRm:"-"}</td><td>${r.pp}</td><td title="人数 ÷（定員 × 販売室泊）">${r.cap&&r.rm?pct(r.pp/(r.cap*r.rm)):"-"}</td>${P.hasAmt?`<td>${r.rm?yen(r.sales/r.rm):"-"}</td><td>${yen(r.sales)}</td>`:""}</tr>`; }).join("");
 }
 
+// ネット（TL）の月合計：ブッキングカーブの当日室数の合計と、自社/エリア1人単価の平均（販売室数で加重）
+function netMonth(ym){
+  const ds=datesOfMonth(ym).filter(hasCurve); let rm=0, ow=0, aw=0, an=0;
+  ds.forEach(d=>{ const t=curveTotal(d), pr=DB.curvePrice[d]; rm+=t[0];
+    if(pr?.own?.[0]) ow+=pr.own[0]*t[0];
+    if(pr?.area?.[0]){ aw+=pr.area[0]; an++; } });
+  return {days:ds.length, rm, own: rm? ow/rm : null, area: an? aw/an : null};
+}
 function renderTrend(){
   const ms=Object.keys(DB.pms).sort(); 
   if(!ms.length){ $("#tblTrend").innerHTML=`<tr><td class="l muted">PMS部屋稼動率表がまだありません。</td></tr>`; $("#tblTrendType").innerHTML=""; return; }
@@ -729,8 +745,8 @@ function renderTrend(){
     {type:"bar",label:"当年",data:P.map(val),backgroundColor:css("--accent")},
     {type:"line",label:"前年同月",data:ms.map(m=>val(lyOf(m))),borderColor:css("--muted"),backgroundColor:css("--muted"),borderDash:[5,4],pointRadius:3,spanGaps:false}
   ]},options:baseOpts({scales:{y:{beginAtZero:true,ticks:{callback:v=>metric==="occ"?v+"%":yen(v)}}}})});
-  $("#tblTrend").innerHTML=`<tr><th class="l">月</th><th>日数</th><th>販売可能室</th><th>販売室泊</th><th>稼働率</th><th>前年比（室泊）</th><th>人数</th><th>売上</th><th>前年比（売上）</th><th>ADR</th><th>RevPAR</th></tr>`+
-    P.map(p=>`<tr><td class="l">${p.ym}</td><td>${p.days}</td><td>${p.capRooms}</td><td>${yen(p.rm)}</td><td>${pct(p.occ)}</td><td>${p.lyRm?yoy(p.rm,p.lyRm):"-"}</td><td>${yen(p.pp)}</td><td>${p.hasAmt?yen(p.sales):"-"}</td><td>${p.hasAmt&&p.lySales?yoy(p.sales,p.lySales):"-"}</td><td>${p.hasAmt?yen(p.adr):"-"}</td><td>${p.hasAmt?yen(p.revpar):"-"}</td></tr>`).join("");
+  $("#tblTrend").innerHTML=`<tr><th class="l">月</th><th>日数</th><th>販売可能室</th><th>販売室泊</th><th>稼働率</th><th>前年比（室泊）</th><th>人数</th><th>売上</th><th>前年比（売上）</th><th>ADR</th><th>RevPAR</th><th>うちネット（TL）室泊</th><th>ネット比率</th><th>自社1人単価（TL）</th><th>エリア1人単価</th></tr>`+
+    P.map(p=>{ const n=netMonth(p.ym); return `<tr><td class="l">${p.ym}</td><td>${p.days}</td><td>${p.capRooms}</td><td>${yen(p.rm)}</td><td>${pct(p.occ)}</td><td>${p.lyRm?yoy(p.rm,p.lyRm):"-"}</td><td>${yen(p.pp)}</td><td>${p.hasAmt?yen(p.sales):"-"}</td><td>${p.hasAmt&&p.lySales?yoy(p.sales,p.lySales):"-"}</td><td>${p.hasAmt?yen(p.adr):"-"}</td><td>${p.hasAmt?yen(p.revpar):"-"}</td><td>${n.days?yen(n.rm):"-"}</td><td>${n.days&&p.rm?pct(n.rm/p.rm):"-"}</td><td>${n.own?yen(n.own):"-"}</td><td>${n.area?yen(n.area):"-"}</td></tr>`; }).join("");
   const tn=[...new Set(P.flatMap(p=>Object.keys(p.types)))];
   $("#tblTrendType").innerHTML=`<tr><th class="l">室タイプ</th>${ms.map(m=>`<th>${label(m)}</th>`).join("")}</tr>`+
     tn.map(n=>`<tr><td class="l">${esc(n)}</td>${P.map(p=>{ const t=p.types[n]; const o=t&&t.rooms? t.rm/(t.rooms*p.days):null; return `<td style="background:${heat(o)};${o>=0.6?"color:#fff":""}">${o==null?"-":Math.round(o*100)+"%"}</td>`; }).join("")}</tr>`).join("");
