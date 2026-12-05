@@ -197,6 +197,11 @@ input[type=number]{width:90px}
 <!-- 推奨 -->
 <section id="s-reco">
   <div class="panel">
+    <h2>今後の予約状況（月合計・前年同時点との比較）</h2>
+    <p class="small muted" id="fwdNote"></p>
+    <div class="scroll"><table id="tblFwd"></table></div>
+  </div>
+  <div class="panel">
     <h2>料金推奨</h2>
     <p class="small muted" id="recoNote"></p>
     <div class="scroll"><table id="tblReco"></table></div>
@@ -261,6 +266,7 @@ const store = {
   set(k,v){ try{ localStorage.setItem("shotoen_rm_"+k, JSON.stringify(v)); return true; }catch(e){ return false; } }
 };
 let DB = store.get("db", {curveCh:{}, curvePrice:{}, roomType:{}});
+DB.curveMonth ||= {}; // curveMonth["2027-01-01~2027-01-31"] = {from,to,asOf,ch:{name:[13]},bands:{label:[13]},own,area}（集計期間で合算の形式）
 DB.pms ||= {}; // pms[ym] = {days, rooms:{"301":{cap,pp,rm,sales,adr,revpar,ly_pp,ly_rm}}}
 // curveCh[date][channelName] = {code, b:[13]} ; channel "合計" = 合計
 // curvePrice[date] = {bands:{label:[13]}, own:[13], area:[13]}
@@ -330,6 +336,21 @@ function importText(text, fname){
   if(rows.length<3) return `${fname}：データがありません`;
   const title = rows[0][0]||"";
   const head = rows[1];
+  // 「集計単位：集計期間で合算」の形式（日付列なし）→ 月合計として保存
+  if(title.includes("ブッキングカーブ") && (head[0]==="販売先コード" || head[0]==="価格帯")){
+    const m=(rows[0][1]||"").match(/集計期間：(\d{4})\/(\d{1,2})\/(\d{1,2})[～〜~](\d{4})\/(\d{1,2})\/(\d{1,2})/);
+    if(!m) return `${fname}：集計期間が読み取れませんでした`;
+    const p2=x=>String(x).padStart(2,"0"), from=`${m[1]}-${p2(m[2])}-${p2(m[3])}`, to=`${m[4]}-${p2(m[5])}-${p2(m[6])}`;
+    const o=DB.curveMonth[`${from}~${to}`] ||= {from,to,ch:{},bands:{}};
+    o.asOf=todayIso();
+    if(head[0]==="販売先コード"){
+      o.ch={}; for(const r of rows.slice(2)){ const name=(r[1]||"").trim(); if(!name) continue; o.ch[name]=r.slice(2,15).map(num); }
+    } else {
+      o.bands={}; for(const r of rows.slice(2)){ const lab=(r[0]||"").trim(), vals=r.slice(1,14).map(num); if(!lab) continue;
+        if(lab.startsWith("自社平均")) o.own=vals; else if(lab.startsWith("エリア平均")) o.area=vals; else o.bands[lab]=vals; }
+    }
+    return `${fname}：ブッキングカーブ（${head[0]==="価格帯"?"単価別":"販売先別"}・${from}～${to}の合算）を取り込みました（取込日 ${o.asOf} 時点の予約として扱います）`;
+  }
   if(title.includes("ブッキングカーブ") && head[1]==="販売先コード"){
     let n=0;
     for(const r of rows.slice(2)){
@@ -448,6 +469,7 @@ function months(){
   Object.keys(DB.curvePrice).forEach(d=>s.add(d.slice(0,7)));
   Object.values(DB.roomType).forEach(r=>s.add(r.period.slice(0,7)));
   Object.keys(DB.pms).forEach(m=>s.add(m));
+  Object.values(DB.curveMonth).forEach(o=>s.add(o.from.slice(0,7)));
   return [...s].sort();
 }
 function datesOfMonth(ym){ const n=daysInMonth(ym); return Array.from({length:n},(_,i)=>`${ym}-${String(i+1).padStart(2,"0")}`); }
@@ -529,7 +551,9 @@ function renderStatus(){
     const c=ds.filter(d=>DB.curveCh[d]).length, p=ds.filter(d=>DB.curvePrice[d]).length;
     const rt=roomRows(m); const daily=rt.some(r=>r.daily);
     const pm=DB.pms[m];
-    return `<tr><td class="l">${m}</td><td>${c? c+"日":"—"}</td><td>${p? p+"日":"—"}</td><td>${rt.length? rt.length+"行"+(daily?"（日単位）":"（月単位）"):"—"}</td><td>${pm? [pm.hasAmt?"金額":"",pm.hasLy?"前年比":""].filter(Boolean).join("・"):"—"}</td></tr>`;
+    const cm=Object.values(DB.curveMonth).filter(o=>o.from.slice(0,7)===m), cmC=cm.find(o=>Object.keys(o.ch).length), cmP=cm.find(o=>Object.keys(o.bands).length);
+    const lab=(n,o)=> n? n+"日" : o? `月合計（${o.asOf.slice(5)}取込）` : "—";
+    return `<tr><td class="l">${m}</td><td>${lab(c,cmC)}</td><td>${lab(p,cmP)}</td><td>${rt.length? rt.length+"行"+(daily?"（日単位）":"（月単位）"):"—"}</td><td>${pm? [pm.hasAmt?"金額":"",pm.hasLy?"前年比":""].filter(Boolean).join("・"):"—"}</td></tr>`;
   }).join("");
   $("#dataStatus").innerHTML = ms.length? `<div class="scroll"><table><tr><th class="l">月</th><th>ブッキングカーブ（販売先別）</th><th>ブッキングカーブ（単価別）</th><th>室タイプ別分析</th><th>PMS部屋稼動率表</th></tr>${rows}</table></div>` : "まだデータがありません。";
 }
@@ -653,12 +677,14 @@ function renderPace(){
 }
 
 function renderReco(){
+  renderFwd();
   const ym=curMonth(); if(!ym) return;
   const ds=datesOfMonth(ym).filter(hasCurve);
   const today=todayIso();
   const past = ds.length && ds[ds.length-1] < today;
   $("#recoNote").innerHTML = (past? `この月はすでに過ぎているため、<b>実績ベースの振り返り</b>（次に同じ時期・曜日の料金を決めるときの参考）を表示しています。`
-    : `先の日付は、現在の販売室数と標準ブッキングカーブから最終室数を予測して判定しています。`)
+    : ds.length? `先の日付は、現在の販売室数と標準ブッキングカーブから最終室数を予測して判定しています。`
+    : `この月は日ごとのブッキングカーブがないため、日別の判定はできません（上の月合計の判定をご覧ください）。`)
     + ` 料金はTL-リンカーンの料金（自社平均単価・エリア平均単価）を基準にしています。判定基準：稼働率 ${RULES.highOcc}%以上で値上げ、${RULES.lowOcc}%以下で値下げ・販促（設定で変更できます）。`;
   const N=totalRooms();
   $("#tblReco").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th><th>残日数</th><th>販売室数</th><th>予測最終</th><th>予測稼働率</th><th>自社単価</th><th>エリア単価</th><th>差</th><th class="l">推奨</th><th class="l">理由</th></tr>`+
@@ -677,6 +703,43 @@ function renderReco(){
       else if(occ<=RULES.roomLow/100){ act="down"; why=`稼働率 ${pct(occ)}。平日の値下げ・連泊割・販路の見直しを検討`; }
       return `<tr><td class="l">${esc(i.name)}</td><td>${sellRooms(i)}</td><td>${pct(occ)}</td><td>${lyo==null?"-":pct(lyo)}</td><td>${o.rooms?yen(o.sales/o.rooms):"-"}</td><td>${o.people?yen(o.sales/o.people):"-"}</td><td class="l"><span class="tag ${act}">${{up:"↑ 値上げ",down:"↓ 値下げ・販促",keep:"→ 据え置き"}[act]}</span></td><td class="l small" style="white-space:normal">${why}</td></tr>`; }).join("")
     + `<tr><td class="l small muted" colspan="8" style="white-space:normal">稼働率は${P?"PMS部屋稼動率表（電話・直接予約を含む全予約）":"室タイプ別分析（TL）"}から計算。料金はすべてTL-リンカーンの料金で、PMSの金額（追加料理などを含む）は料金判断に使っていません。${rt.length?"":"この月の室タイプ別分析CSVが無いため、TL料金の列は空欄です。"}</td></tr>`;
+}
+
+/* ===== 先の月：月合計のブッキングカーブを前年同時点と比較 ===== */
+function fwdRow(o){
+  const N=totalRooms();
+  const chT = Object.entries(o.ch).filter(([n])=>n!=="合計");
+  let tot = o.ch["合計"] || (chT.length? chT.reduce((t,[,b])=>t.map((v,i)=>v+b[i]),Array(13).fill(0)) : null);
+  if(!tot && Object.keys(o.bands).length) tot=Object.values(o.bands).reduce((t,b)=>t.map((v,i)=>v+b[i]),Array(13).fill(0));
+  const otb = tot? tot[0] : null;
+  // 前年：同じ日付範囲の1年前を、取込日の364日前（同じ曜日）時点の予約数で
+  const lyFrom=(+o.from.slice(0,4)-1)+o.from.slice(4), lyTo=(+o.to.slice(0,4)-1)+o.to.slice(4), lyAsOf=addDays(o.asOf,-364);
+  let lyOtb=0, lyFin=0, n=0, miss=0;
+  for(let d=lyFrom; d<=lyTo; d=addDays(d,1)){ n++; const t=curveTotal(d); if(!t){ miss++; continue; }
+    const lead=Math.round((dObj(d)-dObj(lyAsOf))/86400000); lyFin+=t[0]; lyOtb+= lead<=0? t[0] : t[bucketForLead(lead)]; }
+  const hasLy = n && miss/n<0.2 && lyOtb>0;
+  const days=Math.round((dObj(o.to)-dObj(o.from))/86400000)+1, cap=N*days;
+  const fc = otb!=null && hasLy? otb*lyFin/lyOtb : null;
+  const lyN = netMonth(lyFrom.slice(0,7));
+  const own=o.own?.[0], area=o.area?.[0];
+  const pace = hasLy && otb!=null? otb/lyOtb : null;
+  let act="keep", why=[];
+  if(fc!=null && fc/cap>=RULES.highOcc/100){ act="up"; why.push(`予測稼働率 ${pct(fc/cap)}`); }
+  else if(pace!=null && pace>=1.1){ act="up"; why.push(`前年同時点より ${pct(pace-1)} 多い。値上げの余地あり`); }
+  else if(pace!=null && pace<=0.9){ act="down"; why.push(`前年同時点より ${pct(1-pace)} 少ない`);
+    if(own && lyN.own && own>lyN.own*1.05) why.push(`自社1人単価が前年同月より ${pct(own/lyN.own-1)} 高い（${yen(lyN.own)}→${yen(own)}円）。価格が原因の可能性`);
+    else why.push("販促・プランの露出を検討"); }
+  if(own && area && act!=="down" && own-area<RULES.areaGap) why.push(`自社単価がエリア平均に近い（差 ${yen(own-area)}円）`);
+  return {o, otb, lyOtb:hasLy?lyOtb:null, lyFin:hasLy?lyFin:null, pace, fc, cap, days, own, area, lyOwn:lyN.own, lyArea:lyN.area, act, why,
+    top: chT.filter(([,b])=>b[0]>0).sort((a,b)=>b[1][0]-a[1][0]).slice(0,3).map(([n,b])=>`${n} ${b[0]}`).join("・")};
+}
+function renderFwd(){
+  const list=Object.values(DB.curveMonth).sort((a,b)=>a.from<b.from?-1:1);
+  if(!list.length){ $("#fwdNote").textContent="TL-リンカーンで「集計単位：集計期間で合算」にして出力した、先の月のブッキングカーブ（販売先別・単価別）を取り込むと表示されます。"; $("#tblFwd").innerHTML=""; return; }
+  $("#fwdNote").innerHTML=`現在の販売室泊を、前年の同じ月の「同じ時点（取込日の364日前＝同じ曜日）」の予約数と比べています。予測最終 = 現在 × 前年の（最終 ÷ 同時点）。料金はTL料金（1人あたり）。月合計のCSVなので日ごとの判定はできません。日ごとに判定するには、集計単位を「日単位」にして出力してください。`;
+  $("#tblFwd").innerHTML=`<tr><th class="l">期間</th><th>取込日</th><th>現在の販売室泊</th><th>前年同時点</th><th>前年比</th><th>前年最終</th><th>予測最終</th><th>予測稼働率</th><th>前年稼働率</th><th>自社1人単価</th><th>前年同月</th><th>エリア1人単価</th><th class="l">主な販路</th><th class="l">判定</th><th class="l">理由</th></tr>`+
+    list.map(o=>{ const r=fwdRow(o); return `<tr><td class="l">${o.from.slice(0,7)}${o.from.slice(8)!=="01"||o.to!==o.from.slice(0,8)+String(daysInMonth(o.from.slice(0,7))).padStart(2,"0")?`（${o.from.slice(5)}～${o.to.slice(5)}）`:""}</td><td>${o.asOf.slice(5)}</td><td>${r.otb??"-"}</td><td>${r.lyOtb??"-"}</td><td class="${r.pace==null?"":r.pace>=1?"pos":"neg"}">${r.pace==null?"-":(r.pace>=1?"+":"")+((r.pace-1)*100).toFixed(0)+"%"}</td><td>${r.lyFin??"-"}</td><td>${r.fc!=null?Math.round(r.fc):"-"}</td><td>${r.fc!=null?pct(r.fc/r.cap):"-"}</td><td>${r.lyFin!=null?pct(r.lyFin/r.cap):"-"}</td><td>${r.own?yen(r.own):"-"}</td><td>${r.lyOwn?yen(r.lyOwn):"-"}</td><td>${r.area?yen(r.area):"-"}</td><td class="l small">${esc(r.top||"-")}</td>
+      <td class="l"><span class="tag ${r.act}">${{up:"↑ 値上げ",down:"↓ 販促・見直し",keep:"→ 据え置き"}[r.act]}</span></td><td class="l small" style="white-space:normal;min-width:240px">${esc(r.why.join("／"))}</td></tr>`; }).join("");
 }
 
 /* ===== PMS集計 ===== */
@@ -822,11 +885,11 @@ $("#exportJson").addEventListener("click",()=>{
 });
 $("#importJson").addEventListener("change",async e=>{
   const f=e.target.files[0]; if(!f) return;
-  try{ const o=JSON.parse(await f.text()); if(o.DB){ DB=o.DB; DB.pms ||= {}; } if(o.INV) INV=normInv(o.INV); if(o.RULES) RULES=Object.assign({},DEFAULT_RULES,o.RULES);
+  try{ const o=JSON.parse(await f.text()); if(o.DB){ DB=o.DB; DB.pms ||= {}; DB.curveMonth ||= {}; } if(o.INV) INV=normInv(o.INV); if(o.RULES) RULES=Object.assign({},DEFAULT_RULES,o.RULES);
     saveDB(); saveInv(); store.set("rules",RULES); refreshAll(true); alert("読み込みました"); }
   catch(err){ alert("読み込めませんでした："+err.message); }
 });
-$("#clearData").addEventListener("click",()=>{ if(!confirm("取り込んだデータを全て削除します。よろしいですか？（客室在庫と推奨ルールは残ります）")) return; DB={curveCh:{},curvePrice:{},roomType:{},pms:{}}; saveDB(); refreshAll(true); });
+$("#clearData").addEventListener("click",()=>{ if(!confirm("取り込んだデータを全て削除します。よろしいですか？（客室在庫と推奨ルールは残ります）")) return; DB={curveCh:{},curvePrice:{},roomType:{},pms:{},curveMonth:{}}; saveDB(); refreshAll(true); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change",()=>renderSection(document.querySelector("nav button.on").dataset.s));
 
 refreshAll(true);
