@@ -99,6 +99,7 @@ td.hol,td.sun,th.hol,th.sun{color:var(--up)} td.sat,th.sat{color:var(--down)}
 <nav id="nav">
   <button data-s="import" class="on">データ取込</button>
   <button data-s="rc">レベニューコントロール</button>
+  <button data-s="comp">競合（愛犬宿）</button>
   <button data-s="summary">概要</button>
   <button data-s="calendar">日別カレンダー</button>
   <button data-s="pms">部屋別実績（PMS）</button>
@@ -140,6 +141,28 @@ td.hol,td.sun,th.hol,th.sun{color:var(--up)} td.sat,th.sat{color:var(--down)}
     <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">ランク変更リスト</h2><button class="btn" id="rcCsv">CSVでダウンロード</button></div>
     <p class="small muted" id="rcListNote"></p>
     <div class="scroll"><table id="tblRcList"></table></div></div>
+</section>
+
+<!-- 競合（西日本の愛犬宿） -->
+<section id="s-comp">
+  <div class="panel">
+    <h2>比較する施設（西日本のわんちゃんと泊まれる旅館・ホテル）</h2>
+    <p class="small muted">はじめから入っている施設は、公開情報から選んだ<b>候補</b>です。わんちゃんの同伴条件・客室・犬の料金は変わることがあるため、各施設の公式サイトで確認し、比較したい施設を追加・削除してください。「比較」のチェックを外した施設は判定に使いません。</p>
+    <div class="scroll"><table id="tblCompFac"></table></div>
+    <div class="row" style="margin-top:8px;gap:12px;flex-wrap:wrap;align-items:center">
+      <button class="btn ghost" id="compAdd">施設を追加</button>
+      <label class="small">自館の犬の料金（1頭） <input type="number" id="compOwnDog" step="100"> 円</label>
+      <label class="small"><input type="checkbox" id="compDogIn"> 犬の料金を含めて比べる（2名1頭で泊まった場合の1人あたり）</label>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">競合の料金・空室の入力</h2>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><label class="small muted">月 <select id="compMonth"></select></label><button class="btn ghost" id="compTpl">CSVテンプレート</button><button class="btn ghost" id="compCsv">入力済みデータをCSVで保存</button></div></div>
+    <p class="small muted">楽天トラベル・じゃらん・公式サイトなどで、<b>2名1室で泊まったときの1人あたりの料金</b>（税込・いちばん近い室タイプ）と空室状況を入力します。入力欄は変更するとすぐ保存されます。たくさんある場合はCSVテンプレートに記入して「データ取込」に入れることもできます（列：調査日, 宿泊日, 施設名, 1人料金, 空室状況［空き／残少／満室／休館］）。</p>
+    <div class="scroll" style="max-height:560px"><table id="tblCompIn" class="small"></table></div>
+  </div>
+  <div class="panel"><h2>自館と競合の料金（1人あたり）</h2><div class="chartbox"><canvas id="chComp"></canvas></div>
+    <p class="small muted" id="compNote"></p></div>
 </section>
 
 <!-- 概要 -->
@@ -300,6 +323,17 @@ function normInv(list){
 let INV = normInv(store.get("inv_v2", DEFAULT_INV));
 const saveInv = () => store.set("inv_v2", INV);
 let RULES = Object.assign({}, DEFAULT_RULES, store.get("rules", {}));
+// 競合（西日本の愛犬宿）。fac＝施設、rates[宿泊日][施設id]={p:1人料金(2名1室), st:空き|残少|満室|休館, at:調査日}
+const DEFAULT_COMP = {ownDog:4400, dogIn:true, rates:{}, fac:[
+  {id:"c1",name:"わんこと泊まれる旅館 わんこあん",pref:"岡山県",area:"真庭（湯原）",dog:0,url:"https://www.okayama-kanko.jp/reserve/detail_12298.html",on:true,note:"全室露天風呂付・5室（要確認）"},
+  {id:"c2",name:"湯原国際観光ホテル菊之湯",pref:"岡山県",area:"湯原温泉",dog:0,url:"https://www.okayama-kanko.jp/okatabi/112/page",on:true,note:"ペット可フロアあり（要確認）"},
+  {id:"c3",name:"わんこ家 竹亭",pref:"岡山県",area:"美作",dog:0,url:"https://www.okayama-kanko.jp/okatabi/112/page",on:true,note:"要確認"},
+  {id:"c4",name:"ホテル旬香 鳥取大山リゾート",pref:"鳥取県",area:"大山",dog:0,url:"https://my-best.com/17730",on:true,note:"ドッグランあり（要確認）"},
+  {id:"c5",name:"皆生ホテル",pref:"鳥取県",area:"皆生温泉",dog:0,url:"https://www.honda.co.jp/dog/travel/data/kaikehotel/",on:true,note:"わんこ可客室7室（要確認）"}
+]};
+let COMP = Object.assign({}, DEFAULT_COMP, store.get("comp", {}));
+COMP.rates ||= {}; COMP.fac ||= [];
+const saveComp = () => store.set("comp", COMP);
 const saveDB = () => store.set("db", DB);
 
 /* ========== ユーティリティ ========== */
@@ -354,6 +388,7 @@ function importText(text, fname){
   if(rows.length<3) return `${fname}：データがありません`;
   const title = rows[0][0]||"";
   const head = rows[1];
+  if(rows[0].some(x=>String(x).includes("宿泊日")) && rows[0].some(x=>String(x).includes("施設名"))) return importCompCsv(rows, fname);
   // 「集計単位：集計期間で合算」の形式（日付列なし）→ 月合計として保存
   if(title.includes("ブッキングカーブ") && (head[0]==="販売先コード" || head[0]==="価格帯")){
     const m=(rows[0][1]||"").match(/集計期間：(\d{4})\/(\d{1,2})\/(\d{1,2})[～〜~](\d{4})\/(\d{1,2})\/(\d{1,2})/);
@@ -867,7 +902,7 @@ function refreshAll(resetMonth){
 }
 function renderSection(s){
   try{
-    ({rc:renderRc,summary:renderSummary,calendar:renderCalendar,rooms:renderRooms,pms:renderPms,trend:renderTrend,channels:renderChannels,pace:renderPace,reco:renderReco})[s]?.();
+    ({rc:renderRc,comp:renderComp,summary:renderSummary,calendar:renderCalendar,rooms:renderRooms,pms:renderPms,trend:renderTrend,channels:renderChannels,pace:renderPace,reco:renderReco})[s]?.();
   }catch(e){ console.error(e); }
 }
 
@@ -1008,6 +1043,19 @@ function rcPlan(){
       else if(gap!=null && gap>=0.2 && (pace==null || pace<=0.9)){ steps=-1; why.push(`予測稼働率 ${pct(fOcc)}。自社単価がエリアより${Math.round(gap*100)}%高い`); }
       else why.push(`予測稼働率 ${pct(fOcc)}。まだ${lead}日前のため様子見`);
     }
+    // 西日本の愛犬宿（競合）
+    const cp=compDay(d), ownRep=repGroup("スタンダード和室")?.d[d]?.p["2"]||null;
+    const cGap = cp&&cp.med&&ownRep? cmpPrice(ownRep, COMP.ownDog)/cp.med-1 : null;
+    if(N && cp && cp.n>=2){
+      const tl=`西日本の愛犬宿 ${cp.n}施設中 ${cp.full}施設が満室・${cp.few}施設が残少`;
+      if(steps===0 && cp.tight>=0.6 && fOcc>=0.5 && lead>=3){ steps=1; why.push(tl+"（競合が先に埋まっている）"); }
+      else if(steps>0 && cp.tight>=0.5) why.push(tl);
+      if(steps===2 && cGap!=null && cGap>=0.3 && cp.tight<0.3){ steps=1; why.push(`競合の中央値より${Math.round(cGap*100)}%高いため上げ幅は1段に`); }
+      if(steps===0 && cGap!=null && cGap>=0.15 && cp.tight<0.3 && fOcc<=RULES.lowOcc/100 && (pace==null||pace<=1)){ steps=-1; why.push(`予測稼働率 ${pct(fOcc)}。競合の愛犬宿（中央値 ${yen(cp.med)}円）より${Math.round(cGap*100)}%高い`); }
+      else if(steps<0 && cGap!=null && cGap>=0.1) why.push(`競合の愛犬宿（中央値 ${yen(cp.med)}円）より${Math.round(cGap*100)}%高い`);
+      if(steps<0 && cp.tight>=0.6){ steps=0; why.push(tl+"のため値下げは見送り"); }
+      if(steps>0 && cGap!=null && cGap<=-0.05) why.push(`競合の愛犬宿より${Math.round(-cGap*100)}%安く、値上げ余地あり`);
+    }
     if(steps<0 && lyFin!=null && lyFin/N>=0.8) why.push(`前年同曜日は最終 ${lyFin}室まで伸びた`);
     if(steps<0 && gap!=null && gap>=0.1 && !why.some(w=>w.includes("エリアより"))) why.push(`自社単価がエリアより${Math.round(gap*100)}%高い`);
     if(steps>0 && gap!=null && gap<=0) why.push(`自社単価がエリア平均以下（${Math.round(gap*100)}%）で値上げ余地あり`);
@@ -1023,7 +1071,7 @@ function rcPlan(){
       if(s && ci!=null){ const ni=Math.max(0,Math.min(ladder.length-1,ci+s)); if(ni!==ci){ to=ladder[ni].rank; toYen=(rd.p["2"]||0)+ladder[ni].yen-ladder[ci].yen; } else note=note||(s>0?"すでに最上位のランク":"すでに最低ランク（基本）。販促・プラン露出で対応"); }
       return {name:n, cap, sold:x.sold, rem:x.rem, stop:x.stop, rep, rt:rep?.rt, plan:rep?.plan, cur, price:rd?.p["2"]||null, to, toYen, steps:s, note};
     });
-    return {d, g, lead, sold:t.sold, rem:t.rem, N, fc, fOcc, lyAt, lyFin, pace, own, area, gap, steps, why, rooms};
+    return {d, g, lead, sold:t.sold, rem:t.rem, N, fc, fOcc, lyAt, lyFin, pace, own, area, gap, cp, cGap, steps, why, rooms};
   });
   return {I, days, types, ladder};
 }
@@ -1044,7 +1092,7 @@ function renderRc(){
     ["値下げ推奨の日", dn+"日", "ランクを下げる日"],
   ];
   $("#rcKpis").innerHTML=k.map(([l,v,s])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
-  $("#rcNote").innerHTML=`予測最終 = 現在の販売室数 ÷ 標準ブッキングカーブの「その日数前に埋まっている割合」（過去${Object.values(paceProfile("all")).reduce((a,o)=>a+o.n,0)}日分から作成）。前年は364日前（同じ曜日）のTLネット実績。自社／エリア1人単価は日別のブッキングカーブ（単価別）の現時点の値（取り込んだ場合のみ）。料金はTL料金（2名1室利用時の1人料金）で、ランクを1段ずつ動かす提案です。${ladder.length?`ランクの上乗せ額（実データから算出）：${ladder.map(x=>`${esc(x.rank)}=${x.yen>=0?"+":""}${yen(x.yen)}`).join("、")}`:"料金データを取り込むと推奨ランクが表示されます。"}`;
+  $("#rcNote").innerHTML=`予測最終 = 現在の販売室数 ÷ 標準ブッキングカーブの「その日数前に埋まっている割合」（過去${Object.values(paceProfile("all")).reduce((a,o)=>a+o.n,0)}日分から作成）。前年は364日前（同じ曜日）のTLネット実績。自社／エリア1人単価は日別のブッキングカーブ（単価別）の現時点の値（取り込んだ場合のみ）。愛犬宿（競合）は「競合（愛犬宿）」画面で入力した西日本の愛犬宿の1人あたり料金の中央値と、満室・残少の施設数（差は自館スタンダード和室との比較）。料金はTL料金（2名1室利用時の1人料金）で、ランクを1段ずつ動かす提案です。${ladder.length?`ランクの上乗せ額（実データから算出）：${ladder.map(x=>`${esc(x.rank)}=${x.yen>=0?"+":""}${yen(x.yen)}`).join("、")}`:"料金データを取り込むと推奨ランクが表示されます。"}`;
   const labels=days.map(x=>`${+x.d.slice(5,7)}/${+x.d.slice(8)}`);
   chart("chRc",{type:"bar",data:{labels,datasets:[
     {type:"bar",label:"販売済み",data:days.map(x=>x.sold),backgroundColor:days.map(x=>dayType(x.d)==="休前日"?css("--accent"):color(css("--accent"),.45)),order:2},
@@ -1055,11 +1103,12 @@ function renderRc(){
   const main=types.includes("スタンダード和室")?"スタンダード和室":types[0];
   const tag=s=>s>0?`<span class="tag up">↑ ${s>1?"2段":"1段"}上げ</span>`:s<0?`<span class="tag down">↓ 1段下げ</span>`:`<span class="tag keep">→ 据え置き</span>`;
   const shown=days.filter(x=>RC_FILTER==="all"||x.rooms.some(r=>r.to));
-  $("#tblRc").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th><th>残日数</th><th>販売済み</th><th>残室</th><th>予測最終</th><th>予測稼働率</th><th>前年 同時点→最終</th><th>前年比</th><th>自社／エリア<br>1人単価</th><th>${esc(main)}<br>現在ランク・料金</th><th class="l">判定</th><th>推奨ランク・料金</th><th class="l">理由</th></tr>`+
+  $("#tblRc").innerHTML=`<tr><th class="l">日付</th><th class="l">区分</th><th>残日数</th><th>販売済み</th><th>残室</th><th>予測最終</th><th>予測稼働率</th><th>前年 同時点→最終</th><th>前年比</th><th>自社／エリア<br>1人単価</th><th>愛犬宿（競合）<br>中央値・満/残少</th><th>${esc(main)}<br>現在ランク・料金</th><th class="l">判定</th><th>推奨ランク・料金</th><th class="l">理由</th></tr>`+
     shown.map(x=>{ const m=x.rooms.find(r=>r.name===main)||{}; const hol=HOLIDAYS.has(x.d), dow=dObj(x.d).getDay();
       return `<tr><td class="l ${hol?"hol":dow===0?"sun":dow===6?"sat":""}">${x.d.slice(5).replace("-","/")}(${DOW[dow]})${hol?"祝":""}</td><td class="l">${x.g}</td><td>${x.lead}日</td><td>${x.sold}/${x.N}</td><td>${x.rem}</td><td>${x.fc.toFixed(1)}</td><td style="background:${heat(x.fOcc)};${x.fOcc>=0.6?"color:#fff":""}">${pct(x.fOcc)}</td>
       <td>${x.lyFin!=null?`${x.lyAt}→${x.lyFin}`:"-"}</td><td class="${x.pace==null?"":x.pace>=1?"pos":"neg"}">${x.pace==null?"-":(x.pace>=1?"+":"")+Math.round((x.pace-1)*100)+"%"}</td>
       <td class="small">${x.own?`${yen(x.own)}／${yen(x.area)}`:x.area?`-／${yen(x.area)}`:"-"}${x.gap!=null?`<br><span class="${x.gap>0.1?"neg":x.gap<0?"pos":""}">${x.gap>=0?"+":""}${Math.round(x.gap*100)}%</span>`:""}</td>
+      <td class="small">${x.cp?`${x.cp.med?yen(x.cp.med):"-"}<br>${x.cp.full}満/${x.cp.few}残/${x.cp.n}施設${x.cGap!=null?` <span class="${x.cGap>0.1?"neg":x.cGap<0?"pos":""}">${x.cGap>=0?"+":""}${Math.round(x.cGap*100)}%</span>`:""}`:"-"}</td>
       <td>${m.cur?`${esc(m.cur)}・${m.price?yen(m.price):"-"}`:"-"}</td><td class="l">${tag(x.steps)}</td><td>${m.to?`<b>${esc(m.to)}・${yen(m.toYen)}</b>`:m.note?`<span class="small muted">${esc(m.note)}</span>`:"-"}</td>
       <td class="l small" style="white-space:normal;min-width:220px">${esc(x.why.join("／"))}</td></tr>`; }).join("");
   // 室タイプ×日付 グリッド
@@ -1086,6 +1135,109 @@ function downloadRcCsv(){
   const blob=new Blob(["﻿"+lines.join("\r\n")],{type:"text/csv"});
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`ランク変更リスト_${P.I.asOf.date}.csv`; a.click();
 }
+
+/* ========== 競合（西日本の愛犬宿） ========== */
+const COMP_ST=["","空き","残少","満室","休館"];
+const cmpPrice=(p,dog)=> p + (COMP.dogIn? (dog||0)/2 : 0); // 2名1頭で泊まった場合の1人あたり
+function compDay(d){
+  const r=COMP.rates[d]; if(!r) return null;
+  const xs=COMP.fac.filter(f=>f.on && r[f.id] && (r[f.id].p || r[f.id].st)).map(f=>({f, ...r[f.id]}));
+  const open=xs.filter(x=>x.st!=="休館"); if(!open.length) return null;
+  const ps=open.filter(x=>x.p>0).map(x=>cmpPrice(x.p, x.f.dog)).sort((a,b)=>a-b);
+  const med=ps.length? (ps.length%2? ps[(ps.length-1)/2] : (ps[ps.length/2-1]+ps[ps.length/2])/2) : null;
+  const full=open.filter(x=>x.st==="満室").length, few=open.filter(x=>x.st==="残少").length;
+  return {n:open.length, med, min:ps[0]??null, max:ps[ps.length-1]??null, full, few, tight:(full+few*0.5)/open.length, xs};
+}
+function compStatus(s){ s=String(s||"").trim(); if(!s) return ""; if(/休/.test(s)) return "休館"; if(/満|×|✕|なし|^0室/.test(s)) return "満室"; if(/残|少|△|わずか/.test(s)) return "残少"; return "空き"; }
+const compKey = s => normName(s).replace(/\s/g,"");
+function compFacByName(name){
+  const n=compKey(name); let f=COMP.fac.find(x=>compKey(x.name)===n) || COMP.fac.find(x=>compKey(x.name).includes(n)||n.includes(compKey(x.name)));
+  if(!f){ f={id:"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,5), name:name.trim(), pref:"", area:"", dog:0, url:"", on:true, note:"CSVから追加"}; COMP.fac.push(f); }
+  return f;
+}
+function parseDateLoose(s){ const m=String(s||"").match(/(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/); return m? `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}` : null; }
+function importCompCsv(rows, fname){
+  const h=rows[0].map(x=>String(x).trim()), ix=re=>h.findIndex(x=>re.test(x));
+  const iAt=ix(/調査日/), iD=ix(/宿泊日/), iN=ix(/施設名/), iP=ix(/料金|単価/), iS=ix(/空室|状況/);
+  let n=0;
+  for(const r of rows.slice(1)){
+    const d=parseDateLoose(r[iD]), name=(r[iN]||"").trim(); if(!d||!name) continue;
+    const p=iP>=0? num(r[iP]) : 0, st=iS>=0? compStatus(r[iS]) : "";
+    if(!p && !st) continue;
+    const f=compFacByName(name);
+    (COMP.rates[d] ||= {})[f.id]={p, st, at: parseDateLoose(r[iAt]) || todayIso()}; n++;
+  }
+  saveComp();
+  return `${fname}：競合（愛犬宿）の料金・空室 ${n}件を取り込みました`;
+}
+function compMonths(){
+  const s=new Set(); const t=todayIso();
+  for(let i=0;i<4;i++){ const d=dObj(t); d.setDate(1); d.setMonth(d.getMonth()+i); s.add(isoOf(d).slice(0,7)); }
+  (DB.tlInv?.dates||[]).forEach(d=>s.add(d.slice(0,7))); Object.keys(COMP.rates).forEach(d=>s.add(d.slice(0,7)));
+  return [...s].sort();
+}
+function renderComp(){
+  $("#compOwnDog").value=COMP.ownDog; $("#compDogIn").checked=!!COMP.dogIn;
+  $("#tblCompFac").innerHTML=`<tr><th>比較</th><th class="l">施設名</th><th class="l">県</th><th class="l">温泉地・エリア</th><th>犬の料金（1頭）</th><th class="l">URL</th><th class="l">メモ</th><th>入力済み</th><th></th></tr>`+
+    COMP.fac.map((f,i)=>{ const cnt=Object.values(COMP.rates).filter(r=>r[f.id]).length;
+      return `<tr><td><input type="checkbox" data-ci="${i}" data-ck="on" ${f.on?"checked":""}></td>
+      <td class="l"><input data-ci="${i}" data-ck="name" value="${esc(f.name)}" style="width:220px"></td>
+      <td class="l"><input data-ci="${i}" data-ck="pref" value="${esc(f.pref)}" style="width:70px"></td>
+      <td class="l"><input data-ci="${i}" data-ck="area" value="${esc(f.area)}" style="width:110px"></td>
+      <td><input type="number" step="100" data-ci="${i}" data-ck="dog" value="${f.dog||""}" placeholder="未入力"></td>
+      <td class="l" style="white-space:nowrap">${/^https?:\/\//.test(f.url||"")?`<a href="${esc(f.url)}" target="_blank" rel="noopener">開く</a> `:""}<input data-ci="${i}" data-ck="url" value="${esc(f.url)}" style="width:120px"></td>
+      <td class="l"><input data-ci="${i}" data-ck="note" value="${esc(f.note)}" style="width:160px"></td>
+      <td>${cnt}日</td><td><button class="btn ghost" data-cdel="${i}">削除</button></td></tr>`; }).join("");
+  const ms=compMonths(), sel=$("#compMonth"), prev=sel.value;
+  sel.innerHTML=ms.map(m=>`<option value="${m}">${m.replace("-","年")}月</option>`).join("");
+  sel.value= ms.includes(prev)? prev : (ms.find(m=>m>=todayIso().slice(0,7))||ms[0]);
+  const ym=sel.value, fs=COMP.fac.filter(f=>f.on);
+  const P=rcPlan(), byD=Object.fromEntries((P?.days||[]).map(x=>[x.d,x]));
+  $("#tblCompIn").innerHTML=`<tr><th class="l">宿泊日</th><th>自館<br>販売/可能</th><th>自館 スタンダード和室<br>ランク・1人料金</th>${fs.map(f=>`<th style="min-width:150px">${esc(f.name)}<br><span class="muted">${esc(f.pref)} ${esc(f.area)}</span></th>`).join("")}<th>競合<br>中央値</th><th>自館との差</th></tr>`+
+    datesOfMonth(ym).map(d=>{ const dow=dObj(d).getDay(), hol=HOLIDAYS.has(d), x=byD[d], m=x?.rooms.find(r=>r.name==="スタンダード和室"), cp=compDay(d), r=COMP.rates[d]||{};
+      const own=m?.price? cmpPrice(m.price, COMP.ownDog) : null, g=own&&cp?.med? own/cp.med-1 : null;
+      return `<tr><td class="l ${hol?"hol":dow===0?"sun":dow===6?"sat":""}">${d.slice(5).replace("-","/")}(${DOW[dow]})${hol?"祝":""}</td>
+      <td>${x?`${x.sold}/${x.N}`:"-"}</td><td>${m?.cur?`${esc(m.cur)}・${yen(m.price)}`:"-"}</td>
+      ${fs.map(f=>{ const v=r[f.id]||{}; return `<td style="white-space:nowrap"><input type="number" step="100" placeholder="1人料金" data-cd="${d}" data-cf="${f.id}" data-cv="p" value="${v.p||""}" style="width:80px"> <select data-cd="${d}" data-cf="${f.id}" data-cv="st">${COMP_ST.map(s=>`<option value="${s}" ${(v.st||"")===s?"selected":""}>${s||"－"}</option>`).join("")}</select></td>`; }).join("")}
+      <td>${cp?.med?yen(cp.med):"-"}${cp?`<br><span class="muted">${cp.full}満/${cp.few}残</span>`:""}</td>
+      <td class="${g==null?"":g>0.1?"neg":g<0?"pos":""}">${g==null?"-":(g>=0?"+":"")+Math.round(g*100)+"%"}</td></tr>`; }).join("");
+  const days=(P?.days||[]).map(x=>x.d), lab=days.map(d=>`${+d.slice(5,7)}/${+d.slice(8)}`), cps=days.map(compDay);
+  chart("chComp",{type:"line",data:{labels:lab,datasets:[
+    {label:"自館 スタンダード和室",data:(P?.days||[]).map(x=>{const m=x.rooms.find(r=>r.name==="スタンダード和室"); return m?.price? cmpPrice(m.price,COMP.ownDog):null;}),borderColor:css("--accent"),backgroundColor:css("--accent"),pointRadius:2,tension:.2,spanGaps:true},
+    {label:"競合 中央値",data:cps.map(c=>c?.med??null),borderColor:css("--warn"),backgroundColor:css("--warn"),pointRadius:2,tension:.2,spanGaps:true},
+    {label:"競合 最安",data:cps.map(c=>c?.min??null),borderColor:color(css("--muted"),.6),backgroundColor:color(css("--muted"),.6),borderDash:[4,4],pointRadius:0,spanGaps:true},
+    {label:"競合 最高",data:cps.map(c=>c?.max??null),borderColor:color(css("--muted"),.6),backgroundColor:color(css("--muted"),.6),borderDash:[4,4],pointRadius:0,spanGaps:true}
+  ]},options:baseOpts({scales:{y:{title:{display:true,text:"円（1人あたり）"}}}})});
+  const filled=days.filter(d=>compDay(d)).length;
+  $("#compNote").textContent=`1人あたり料金＝2名1室利用時の1人料金${COMP.dogIn?"＋犬1頭の料金÷2（犬の料金が未入力の施設は0円で計算）":""}。競合の入力がある日：${filled}／${days.length}日。レベニューコントロールでは、2施設以上の入力がある日について、競合の満室・残少の割合と、中央値との料金差を判定に使います（競合の6割以上が埋まっていれば値上げ・値下げ見送り、競合より15%以上高く競合が空いていれば値下げ候補、2段上げは競合より30%以上高ければ1段に抑える）。`;
+}
+function compRows(all){
+  const q=v=>`"${String(v??"").replace(/"/g,'""')}"`, lines=[["調査日","宿泊日","施設名","1人料金","空室状況"].map(q).join(",")];
+  if(all){ for(const d of Object.keys(COMP.rates).sort()) for(const f of COMP.fac){ const v=COMP.rates[d][f.id]; if(v) lines.push([v.at,d,f.name,v.p||"",v.st].map(q).join(",")); } return lines; }
+  const P=rcPlan(); let days=(P?.days||[]).map(x=>x.d).slice(0,62); if(!days.length) days=Array.from({length:62},(_,i)=>addDays(todayIso(),i));
+  for(const d of days) for(const f of COMP.fac.filter(f=>f.on)){ const v=COMP.rates[d]?.[f.id]||{}; lines.push([todayIso(),d,f.name,v.p||"",v.st||""].map(q).join(",")); }
+  return lines;
+}
+function dlCsv(lines, name){ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["﻿"+lines.join("\r\n")],{type:"text/csv"})); a.download=name; a.click(); }
+$("#compMonth").addEventListener("change",renderComp);
+$("#compOwnDog").addEventListener("change",e=>{ COMP.ownDog=+e.target.value||0; saveComp(); renderComp(); });
+$("#compDogIn").addEventListener("change",e=>{ COMP.dogIn=e.target.checked; saveComp(); renderComp(); });
+$("#compAdd").addEventListener("click",()=>{ COMP.fac.push({id:"c"+Date.now().toString(36), name:"新しい施設", pref:"", area:"", dog:0, url:"", on:true, note:""}); saveComp(); renderComp(); });
+$("#tblCompFac").addEventListener("change",e=>{ const t=e.target, i=t.dataset.ci; if(i==null) return; const f=COMP.fac[+i], k=t.dataset.ck;
+  f[k]= k==="on"? t.checked : k==="dog"? (+t.value||0) : t.value.trim(); saveComp(); renderComp(); });
+$("#tblCompFac").addEventListener("click",e=>{ const i=e.target.dataset.cdel; if(i==null) return; const f=COMP.fac[+i]; if(!confirm(`「${f.name}」を削除しますか？（入力済みの料金も削除されます）`)) return;
+  COMP.fac.splice(+i,1); for(const d in COMP.rates){ delete COMP.rates[d][f.id]; if(!Object.keys(COMP.rates[d]).length) delete COMP.rates[d]; } saveComp(); renderComp(); });
+$("#tblCompIn").addEventListener("change",e=>{ const t=e.target, d=t.dataset.cd; if(!d) return; const o=(COMP.rates[d] ||= {}), v=(o[t.dataset.cf] ||= {p:0,st:""});
+  if(t.dataset.cv==="p") v.p=+t.value||0; else v.st=t.value; v.at=todayIso();
+  if(!v.p && !v.st) delete o[t.dataset.cf]; if(!Object.keys(o).length) delete COMP.rates[d]; saveComp();
+  // 入力欄を作り直さず（フォーカスを保つ）、その行の中央値・差だけ更新
+  const tr=t.closest("tr"), cp=compDay(d), cells=tr.children, m=rcPlan()?.days.find(x=>x.d===d)?.rooms.find(r=>r.name==="スタンダード和室");
+  const own=m?.price? cmpPrice(m.price, COMP.ownDog) : null, g=own&&cp?.med? own/cp.med-1 : null;
+  cells[cells.length-2].innerHTML=`${cp?.med?yen(cp.med):"-"}${cp?`<br><span class="muted">${cp.full}満/${cp.few}残</span>`:""}`;
+  const c=cells[cells.length-1]; c.className=g==null?"":g>0.1?"neg":g<0?"pos":""; c.textContent=g==null?"-":(g>=0?"+":"")+Math.round(g*100)+"%";
+  });
+$("#compTpl").addEventListener("click",()=>dlCsv(compRows(false),`競合料金_入力用_${todayIso()}.csv`));
+$("#compCsv").addEventListener("click",()=>dlCsv(compRows(true),`競合料金_${todayIso()}.csv`));
 
 /* ========== イベント ========== */
 $("#nav").addEventListener("click",e=>{
@@ -1119,12 +1271,12 @@ $("#tblInv").addEventListener("click",e=>{
 $("#addRoom").addEventListener("click",()=>{ INV.push({name:"新しい室タイプ",note:"",nums:[],ooo:[]}); saveInv(); renderSettings(); });
 $("#saveRules").addEventListener("click",()=>{ for(const k in DEFAULT_RULES){ const el=$("#r_"+k); if(el) RULES[k]=+el.value; } store.set("rules",RULES); alert("保存しました"); });
 $("#exportJson").addEventListener("click",()=>{
-  const blob=new Blob([JSON.stringify({DB,INV,RULES})],{type:"application/json"});
+  const blob=new Blob([JSON.stringify({DB,INV,RULES,COMP})],{type:"application/json"});
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`shotoen_revenue_${todayIso()}.json`; a.click();
 });
 $("#importJson").addEventListener("change",async e=>{
   const f=e.target.files[0]; if(!f) return;
-  try{ const o=JSON.parse(await f.text()); if(o.DB){ DB=o.DB; DB.pms ||= {}; DB.curveMonth ||= {}; } if(o.INV) INV=normInv(o.INV); if(o.RULES) RULES=Object.assign({},DEFAULT_RULES,o.RULES);
+  try{ const o=JSON.parse(await f.text()); if(o.DB){ DB=o.DB; DB.pms ||= {}; DB.curveMonth ||= {}; } if(o.INV) INV=normInv(o.INV); if(o.RULES) RULES=Object.assign({},DEFAULT_RULES,o.RULES); if(o.COMP){ COMP=Object.assign({},DEFAULT_COMP,o.COMP); saveComp(); }
     saveDB(); saveInv(); store.set("rules",RULES); refreshAll(true); alert("読み込みました"); }
   catch(err){ alert("読み込めませんでした："+err.message); }
 });
