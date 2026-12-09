@@ -1068,8 +1068,8 @@ function rcPlan(){
       if(!N) s=0;
       const cur=rd?.rank, ci=lIdx[cur];
       let to=null, toYen=null;
-      if(s && ci!=null){ const ni=Math.max(0,Math.min(ladder.length-1,ci+s)); if(ni!==ci){ to=ladder[ni].rank; toYen=(rd.p["2"]||0)+ladder[ni].yen-ladder[ci].yen; } else note=note||(s>0?"すでに最上位のランク":"すでに最低ランク（基本）。販促・プラン露出で対応"); }
-      return {name:n, cap, sold:x.sold, rem:x.rem, stop:x.stop, rep, rt:rep?.rt, plan:rep?.plan, cur, price:rd?.p["2"]||null, to, toYen, steps:s, note};
+      if(s && ci!=null){ const ni=Math.max(0,Math.min(ladder.length-1,ci+s)); if(ni!==ci){ to=ladder[ni].rank; toYen=(rd.p["2"]||rd.p["1"])? (rd.p["2"]||rd.p["1"])+ladder[ni].yen-ladder[ci].yen : null; } else note=note||(s>0?"すでに最上位のランク":"すでに最低ランク（基本）。販促・プラン露出で対応"); }
+      return {name:n, cap, sold:x.sold, rem:x.rem, stop:x.stop, rep, rt:rep?.rt, plan:rep?.plan, cur, price:rd?.p["2"]||rd?.p["1"]||null, pax:rd?.p["2"]?2:rd?.p["1"]?1:null, to, toYen, steps:s, note};
     });
     return {d, g, lead, sold:t.sold, rem:t.rem, N, fc, fOcc, lyAt, lyFin, pace, own, area, gap, cp, cGap, steps, why, rooms};
   });
