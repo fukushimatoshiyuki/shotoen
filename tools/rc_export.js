@@ -16,7 +16,7 @@ const path = require('path'), fs = require('fs');
     return { asOf: P.I.asOf, file: P.I.file, rateAsOf: DB.tlRate?.asOf || null, ladder: P.ladder, types: P.types,
       days: P.days.map(x => ({ d: x.d, g: x.g, lead: x.lead, sold: x.sold, rem: x.rem, N: x.N, fc: +x.fc.toFixed(1), fOcc: x.fOcc,
         lyAt: x.lyAt, lyFin: x.lyFin, pace: x.pace, own: x.own, area: x.area, gap: x.gap, steps: x.steps, why: x.why,
-        rooms: x.rooms.map(r => ({ name: r.name, rt: r.rt, plan: r.plan, sold: r.sold, rem: r.rem, cap: r.cap, cur: r.cur, price: r.price, pax: r.pax, to: r.to, toYen: r.toYen, steps: r.steps, note: r.note })) })) };
+        rooms: x.rooms.map(r => ({ name: r.name, rt: r.rt, plan: r.plan, sold: r.sold, rem: r.rem, cap: r.cap, cur: r.cur, price: r.price, pax: r.pax, to: r.to, toYen: r.toYen, steps: r.steps, note: r.note, alt: r.alt })) })) };
   });
   if (!r) { console.error('在庫データ（InventoryData）が取り込まれていません'); process.exit(1); }
   fs.writeFileSync(out, JSON.stringify(r));

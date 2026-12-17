@@ -1022,6 +1022,13 @@ function repGroup(parent){ // 室タイプ（在庫の親）の代表：販売�
   const score=g=>(I.childSold[g.rt]||0)*10 + (g.plan==="わんスタンダード"?5:0) + (/^わんスタンダード/.test(g.plan)&&!/OFF|％|%/.test(g.plan)?1:0);
   return cands.sort((a,b)=>score(b)-score(a))[0];
 }
+// 代表プランが止まっている日の代わり：同じ室タイプで、その日販売中の夕食付きプラン（素泊・朝半は除く）。同じネット室タイプ→会席→販売実績の順
+function altGroup(parent,d,rep){
+  const I=DB.tlInv, R=DB.tlRate; if(!I||!R) return null;
+  const c=R.groups.filter(g=>(I.child[g.rt]||g.rt)===parent && g.d[d]?.st==="売" && !/素泊|朝半/.test(g.plan) && g.d[d].rank);
+  const score=g=>(g.rt===rep?.rt?1000:0)+(/会席/.test(g.plan)?500:0)+(I.childSold[g.rt]||0)-(/OFF|％|%/.test(g.plan)?100:0);
+  return c.sort((a,b)=>score(b)-score(a))[0]||null;
+}
 function rcPlan(){
   const I=DB.tlInv; if(!I) return null;
   const prof=paceProfile("all"), ladder=rankLadder(), lIdx=Object.fromEntries(ladder.map((x,i)=>[x.rank,i]));
@@ -1066,16 +1073,20 @@ function rcPlan(){
     if(steps<0 && gap!=null && gap>=0.1 && !why.some(w=>w.includes("エリアより"))) why.push(`自社単価がエリアより${Math.round(gap*100)}%高い`);
     if(steps>0 && gap!=null && gap<=0) why.push(`自社単価がエリア平均以下（${Math.round(gap*100)}%）で値上げ余地あり`);
     const rooms=types.map(n=>{
-      const x=I.types[n][d]||{rem:0,sold:0}, cap=x.rem+x.sold, rep=reps[n], rd=rep?.d[d];
+      const x=I.types[n][d]||{rem:0,sold:0}, cap=x.rem+x.sold;
+      let rep=reps[n], rd=rep?.d[d], alt=null;
+      if(rd?.st==="止"){ alt=altGroup(n,d,rep); if(alt){ rep=alt; rd=alt.d[d]; } } // 代表プラン（バイキング）が止まっている日は、販売中の夕食付きプラン（会席など）で判定
       let s=steps; let note="";
       if(cap>=5 && lead>=14 && x.sold/cap>=0.8 && s<1){ s=1; note=`この室タイプが先に埋まっている（${x.sold}/${cap}室）`; }
       if(x.rem<=0){ s=0; note= x.stop?"販売停止":"満室"; }
       if(rd?.st==="止"){ s=0; note="プラン停止中"; }
       if(!N) s=0;
+      if(alt && !note) note=`${reps[n].plan}は停止中のため、販売中の「${alt.plan}」で判定`;
+      else if(alt) note+=`（${alt.plan}で判定）`;
       const cur=rd?.rank, ci=lIdx[cur];
       let to=null, toYen=null;
       if(s && ci!=null){ const ni=Math.max(0,Math.min(ladder.length-1,ci+s)); if(ni!==ci){ to=ladder[ni].rank; toYen=(rd.p["2"]||rd.p["1"])? (rd.p["2"]||rd.p["1"])+ladder[ni].yen-ladder[ci].yen : null; } else note=note||(s>0?"すでに最上位のランク":"すでに最低ランク（基本）。販促・プラン露出で対応"); }
-      return {name:n, cap, sold:x.sold, rem:x.rem, stop:x.stop, rep, rt:rep?.rt, plan:rep?.plan, cur, price:rd?.p["2"]||rd?.p["1"]||null, pax:rd?.p["2"]?2:rd?.p["1"]?1:null, to, toYen, steps:s, note};
+      return {name:n, cap, sold:x.sold, rem:x.rem, stop:x.stop, rep, rt:rep?.rt, plan:rep?.plan, cur, price:rd?.p["2"]||rd?.p["1"]||null, pax:rd?.p["2"]?2:rd?.p["1"]?1:null, to, toYen, steps:s, note, alt:!!alt};
     });
     return {d, g, lead, sold:t.sold, rem:t.rem, N, fc, fOcc, lyAt, lyFin, pace, own, area, gap, cp, cGap, steps, why, rooms};
   });
@@ -1130,7 +1141,7 @@ function renderRc(){
 }
 function rcChanges(P){
   const out=[];
-  for(const x of P.days) for(const r of x.rooms) if(r.to) out.push({d:x.d, rt:r.rt, plan:r.plan, name:r.name, sold:r.sold, rem:r.rem, cur:r.cur, to:r.to, steps:r.steps, price:r.price, toYen:r.toYen, why:r.note||x.why.join("／")});
+  for(const x of P.days) for(const r of x.rooms) if(r.to) out.push({d:x.d, rt:r.rt, plan:r.plan, name:r.name, sold:r.sold, rem:r.rem, cur:r.cur, to:r.to, steps:r.steps, price:r.price, toYen:r.toYen, why:r.alt? [...x.why, r.note].join("／") : (r.note||x.why.join("／"))});
   return out;
 }
 function downloadRcCsv(){

@@ -31,9 +31,9 @@ changes = []
 for x in days:
     for m in x["rooms"]:
         if m["to"]:
-            changes.append([D(x["d"]), dow(x["d"]), f"↑{m['steps']}段上げ" if m["steps"] > 0 else "↓1段下げ", m["rt"], m["cur"], m["to"],
+            changes.append([D(x["d"]), dow(x["d"]), f"↑{m['steps']}段上げ" if m["steps"] > 0 else "↓1段下げ", m["rt"] + (f"（{m['plan']}）" if m.get("alt") else ""), m["cur"], m["to"],
                             m["toYen"], "未対応", None, None, m["price"], "2名1室の1人" if m["pax"] == 2 else "1名1室", f"{m['sold']}/{m['rem']}",
-                            m["note"] or "／".join(x["why"]), asof])
+                            "／".join(x["why"] + [m["note"]]) if m.get("alt") else (m["note"] or "／".join(x["why"])), asof])
 promo = [x for x in days if judge(x).startswith("↓販促")]
 nu = sum(1 for c in changes if c[2].startswith("↑")); nd = len(changes) - nu
 
