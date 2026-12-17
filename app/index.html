@@ -941,6 +941,7 @@ async function readXlsx(buf){
   }
   return Array.from(rows,r=>r||[]);
 }
+const EXCLUDE_TYPES = ["AG和室"]; // 販売していない室タイプ（在庫データにあっても無視する）
 const normName = s => String(s??"").replace(/[\s　]+/g," ").trim();
 function tlYearDates(labels, fromIso){ // "12/05" → 年を補う（月が戻ったら翌年）
   let y=+fromIso.slice(0,4), pm=+fromIso.slice(5,7);
@@ -971,6 +972,11 @@ function importTlInventory(rows,fname){
         if(lab==="残室数"){ if(v==="止") t.stop=true; t.rem=num(v); } else t.sold=num(v); });
     }
     if(!cur.p && lab==="販売室数") o.childSold[cur.name]=(o.childSold[cur.name]||0)+dates.reduce((a,d,k)=>a+(d?num(r[3+k]):0),0);
+  }
+  // 販売していない室タイプ（TL上に在庫があっても計算に含めない）：合計からも差し引く
+  for(const n of Object.keys(o.types).filter(n=>EXCLUDE_TYPES.includes(n.replace(/\s/g,"")))){
+    for(const [d,t] of Object.entries(o.types[n])) if(o.total[d]){ o.total[d].rem=Math.max(0,(o.total[d].rem||0)-t.rem); o.total[d].sold=Math.max(0,(o.total[d].sold||0)-t.sold); }
+    delete o.types[n];
   }
   for(const [n,m] of Object.entries(o.types)) if(!Object.values(m).some(t=>t.rem+t.sold>0)) delete o.types[n];
   DB.tlInv=o;
