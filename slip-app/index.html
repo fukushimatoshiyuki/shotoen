@@ -80,6 +80,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--soft)}
 #dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:8;padding:16px}
 #dlg>div{background:var(--panel);border-radius:10px;padding:20px;max-width:440px;width:100%;display:grid;gap:12px}
 #dlg p{margin:0}
+.ovl{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:8;padding:16px}.ovl>div{background:var(--panel);border-radius:10px;padding:20px;max-width:640px;width:100%;display:grid;gap:10px}.ovl p{margin:0}
 [hidden]{display:none!important}
 @media(max-width:640px){.slip{grid-template-columns:1fr}.slip img{max-height:240px;object-fit:contain}nav{margin-left:0;width:100%}nav button{flex:1}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}.stack tr{border-bottom:1px solid var(--rule)}.barcell{display:none!important}}
@@ -139,6 +140,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--soft)}
 <datalist id="suplist"></datalist>
 <div id="zoom"><img alt="伝票の拡大"></div>
 <div id="dlg"><div><p id="dlgmsg"></p><input id="dlgin" hidden><div class="row"><button class="btn" id="dlgno">キャンセル</button><button class="btn pri" id="dlgok">OK</button></div></div></div>
+<div id="csvbox" class="ovl"><div><p><b>CSV</b> <span class="mute" id="csvname"></span></p><p class="mute">ファイルとして保存できなかったため、内容を表示しています。コピーしてExcelに貼り付けるか、メモ帳に貼って「.csv」で保存してください。</p><textarea id="csvtext" rows="10" readonly aria-label="CSVの内容" style="width:100%;font-size:13px"></textarea><div class="row"><button class="btn" id="csvclose">閉じる</button><button class="btn pri" id="csvcopy">コピー</button></div></div></div>
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -229,8 +231,15 @@ async function exportCsv(m,sup){const rows=slips.filter(x=>inMonth(x,m)&&(!sup||
   const lines=[['業者','伝票日付','伝票No','品名','数量','単位','単価','金額','軽減税率','伝票税抜','伝票消費税','伝票合計'].join(',')];
   for(const x of rows){const it=x.items?.length?x.items:[{}];it.forEach((i,k)=>lines.push([x.supplier,x.date,x.slipNo,i.name,i.qty,i.unit,i.price,i.amount,i.reduced?'○':'',k?'':x.subtotal,k?'':x.tax,k?'':x.total].map(q).join(',')))}
   const text='\ufeff'+lines.join('\r\n');const fn=`仕入伝票_${m||'全期間'}${sup?'_'+sup:''}.csv`;
-  if(downloads){try{await downloads.save({filename:fn,data:new Blob([text],{type:'text/csv'})});return}catch(e){}}
-  try{await navigator.clipboard.writeText(text);toast('CSVをクリップボードにコピーしました')}catch(e){toast('書き出せませんでした')}}
+  if(!rows.length){toast('この条件の伝票はありません');return}
+  const dl=downloads||await window.claude?.use?.('downloads').catch(()=>null);
+  if(dl){try{const r=await dl.save({filename:fn,data:text});if(r?.status!=='delivered')toast('CSVを保存しました');return}
+    catch(e){const m={declined:'保存がキャンセルされました',rate_limited:'少し待ってからもう一度押してください',host_unavailable:'このアプリ内では保存できません。下の画面からコピーするか、ブラウザやパソコンで開いてください'}[e?.code];
+      if(e?.code==='declined'||e?.code==='rate_limited'){toast(m);return}if(m)toast(m)}}
+  csvPanel(text.slice(1),fn)}
+function csvPanel(text,fn){$('csvname').textContent=fn;$('csvtext').value=text;$('csvbox').style.display='flex'}
+$('csvcopy').onclick=async()=>{try{await navigator.clipboard.writeText($('csvtext').value);toast('コピーしました。Excelやメモ帳に貼り付けてください')}catch(e){$('csvtext').select();toast('全体を選択しました。Ctrl+C（⌘+C）でコピーしてください')}};
+$('csvclose').onclick=()=>$('csvbox').style.display='none';
 $('csv1').onclick=()=>exportCsv($('month').value,detailSup);
 $('csv2').onclick=()=>exportCsv($('month2').value,$('supf').value);
 
