@@ -33,15 +33,36 @@ ITEMS = [("組数", "件数"), ("人数", "人数"), ("金額", "売上")]  # PD
 
 
 # ======================================================== 共通
-def desktop_dir(cfg) -> Path:
-    if cfg["paths"].get("desktop"):
-        return Path(cfg["paths"]["desktop"])
+def desktop_candidates(cfg) -> list[Path]:
+    """デスクトップになりうる場所（OneDrive / 通常 / 全ユーザー共通）"""
     home = Path(os.environ.get("USERPROFILE", Path.home()))
-    for cand in (home / "OneDrive" / "デスクトップ", home / "OneDrive" / "Desktop",
-                 home / "Desktop", home / "デスクトップ"):
-        if cand.is_dir():
-            return cand
-    return home / "Desktop"
+    public = Path(os.environ.get("PUBLIC", r"C:\Users\Public"))
+    cands = [Path(cfg["paths"]["desktop"])] if cfg["paths"].get("desktop") else []
+    cands += [home / "OneDrive" / "デスクトップ", home / "OneDrive" / "Desktop",
+              home / "Desktop", home / "デスクトップ", public / "Desktop", public / "デスクトップ"]
+    seen, out = set(), []
+    for c in cands:
+        if c.is_dir() and str(c).lower() not in seen:
+            seen.add(str(c).lower())
+            out.append(c)
+    return out or [home / "Desktop"]
+
+
+def find_on_desktop(cfg, name: str, is_dir: bool = False) -> Path:
+    """デスクトップ上のファイル/フォルダを探す（名前の一部一致も可）"""
+    p = Path(name)
+    if p.is_absolute():
+        return p
+    cands = desktop_candidates(cfg)
+    for d in cands:
+        if (d / name).exists():
+            return d / name
+    stem = p.stem if not is_dir else name
+    for d in cands:
+        hits = [h for h in d.glob(f"*{stem}*{'' if is_dir else p.suffix}") if h.is_dir() == is_dir]
+        if hits:
+            return sorted(hits, key=lambda h: len(h.name))[0]
+    raise FileNotFoundError(f"デスクトップに「{name}」が見つかりません。探した場所: " + " / ".join(map(str, cands)))
 
 
 def add_months(d: dt.date, n: int) -> dt.date:
@@ -171,9 +192,7 @@ def download_all(cfg, today, out_dir: Path, dry: bool) -> list[Path]:
     pdfs = []
     with PdfPrinter(cfg.get("pdf_printer"), dry):
         for fac in cfg["facilities"]:
-            lnk = Path(cfg["shortcuts"][fac])
-            if not lnk.is_absolute():
-                lnk = desktop_dir(cfg) / lnk
+            lnk = find_on_desktop(cfg, cfg["shortcuts"][fac])
             log.info("■ %s 起動: %s", fac, lnk)
             if not dry:
                 os.startfile(str(lnk))  # type: ignore[attr-defined]
@@ -335,7 +354,7 @@ def main():
     cfg = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
     dry = args.dry_run or cfg.get("dry_run", False)
     today = dt.date.fromisoformat(args.date) if args.date else dt.date.today()
-    out_dir = desktop_dir(cfg) / cfg["paths"]["output_folder"]
+    out_dir = find_on_desktop(cfg, cfg["paths"]["output_folder"], is_dir=True)
 
     logs = HERE / "logs"
     logs.mkdir(exist_ok=True)
