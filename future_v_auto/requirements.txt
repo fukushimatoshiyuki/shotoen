@@ -1,0 +1,7 @@
+pywinauto
+pywin32
+pandas
+openpyxl
+pyyaml
+pillow
+pyautogui
