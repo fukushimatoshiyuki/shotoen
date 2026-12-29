@@ -1,9 +1,9 @@
-"""フューチャーV 予約売上状況表 自動作成（毎朝 6:30 にタスクスケジューラから実行）
+r"""フューチャーV 予約売上状況表 自動作成（毎朝 6:30 にタスクスケジューラから実行）
 
-1. デスクトップの 千年亭・清流荘・松涛園（フロントシステムV）を順に起動
-2. 予約[F1]→31 日別売上予測・実績表 で、当月から3か月 / 4か月目から3か月 × 宿泊・日帰 を
-   F5 印刷（Microsoft Print to PDF）し、
-3. PDF をデスクトップの「フューチャーV予約売上状況表」フォルダへ保存
+1. フロントシステム060（リモートデスクトップ）に接続し、千年亭・清流荘・松涛園を順に起動
+2. 31 日別売上予測・実績表 で、当月から3か月 / 4か月目から3か月 × 宿泊・日帰 を
+   F5 → F5 → OK[+] で PDF にし、このPCへ直接保存（\\tsclient\C\...）
+3. PDF をデスクトップの「フューチャーV予約売上状況表」フォルダへ移す
 4. 各PDFの「合計」行（確定の 組数・人数・金額）を読み取り、集計表エクセルの
    「R8.12月」「R8.12休憩」… シートの実行日の行に 件数・人数・売上 として入力して保存
 
@@ -12,6 +12,7 @@
   python run_daily.py --dry-run          画面操作なしで流れだけ確認
   python run_daily.py --excel-only       保存済みPDFから集計表だけ更新
   python run_daily.py --excel-only --pdf-dir フォルダ --date 2026-12-20   見本で試す
+  python run_daily.py --only 千年亭     1館だけ試す
 """
 from __future__ import annotations
 
@@ -87,128 +88,47 @@ def fill(text: str, ctx: dict) -> str:
     return text
 
 
-# ======================================================== 画面操作
-class Robot:
-    def __init__(self, cfg, dry: bool):
-        self.cfg, self.dry = cfg, dry
-        self.win = None
-        if not dry:
-            from pywinauto import keyboard, mouse  # Windows のみ
-            self.keyboard, self.mouse = keyboard, mouse
-
-    def run(self, steps_name: str, ctx: dict, dest: Path | None = None):
-        for step in self.cfg.get(steps_name) or []:
-            if isinstance(step, str):
-                op, val = step, None
-            else:
-                (op, val), = step.items()
-            val = fill(val, ctx) if isinstance(val, str) else val
-            log.info("  [%s] %s: %s", steps_name, op, dest.name if op == "save_dialog" else (ctx.get("区分") if op == "category" else val))
-            if self.dry:
-                continue
-            if op == "keys":
-                self.keyboard.send_keys(val, pause=0.05)
-            elif op == "type":
-                self.keyboard.send_keys(val, with_spaces=True, pause=0.05)
-            elif op == "click":
-                self.mouse.click(coords=tuple(val))
-            elif op == "wait":
-                time.sleep(float(val))
-            elif op == "window":
-                self.win = self.focus(val)
-            elif op == "category":
-                self.set_category(ctx["区分"])
-            elif op == "save_dialog":
-                self.save_dialog(dest)
-            else:
-                raise ValueError(f"不明な操作: {op}")
-            time.sleep(0.3)
-
-    def focus(self, title: str, timeout: int = 60):
-        from pywinauto import Desktop
-        win = Desktop(backend="win32").window(title_re=f".*{re.escape(title)}.*", visible_only=True)
-        win.wait("exists visible enabled", timeout=timeout)
-        win.set_focus()
-        return win
-
-    def set_category(self, cat: str):
-        """利用区分のチェックボックスを、今回の区分だけ ON にする"""
-        want = self.cfg["category_checks"]
-        for c, label in want.items():
-            box = self.win.child_window(title=label)
-            on = (c == cat)
-            try:
-                if bool(box.get_check_state()) != on:
-                    box.click()
-            except Exception:  # 普通のチェックボックスでない場合: 状態を見てクリック
-                box.click_input()
-                if on is False:
-                    log.warning("  %s のチェック状態が読めません。画面を確認してください", label)
-            time.sleep(0.3)
-
-    def save_dialog(self, dest: Path):
-        dlg = self.focus("保存", timeout=60)  # 「印刷結果を名前を付けて保存」
-        time.sleep(1)
-        if dest.exists():
-            dest.unlink()
-        self.keyboard.send_keys("%n", pause=0.05)  # ファイル名欄へ
-        self.keyboard.send_keys("^a", pause=0.05)
-        self.keyboard.send_keys(str(dest), with_spaces=True, pause=0.01)
-        self.keyboard.send_keys("{ENTER}")
-        deadline = time.time() + 120
-        while time.time() < deadline:
-            if dest.exists() and dest.stat().st_size > 0:
-                size = -1
-                while size != dest.stat().st_size:  # 書き込み完了待ち
-                    size = dest.stat().st_size
-                    time.sleep(1.5)
-                return
-            time.sleep(1)
-        raise TimeoutError(f"PDF が保存されません: {dest.name}")
-
-
-class PdfPrinter:
-    """実行中だけ通常使うプリンターを PDF に切り替える"""
-    def __init__(self, name, dry):
-        self.name, self.dry, self.old = name, dry, None
-
-    def __enter__(self):
-        if self.name and not self.dry:
-            import win32print
-            self.old = win32print.GetDefaultPrinter()
-            win32print.SetDefaultPrinter(self.name)
-            log.info("プリンター切替: %s → %s", self.old, self.name)
-
-    def __exit__(self, *exc):
-        if self.old:
-            import win32print
-            win32print.SetDefaultPrinter(self.old)
-            log.info("プリンターを戻しました: %s", self.old)
-
-
+# ======================================================== 画面操作（リモートデスクトップ）
 def download_all(cfg, today, out_dir: Path, dry: bool) -> list[Path]:
-    robot = Robot(cfg, dry)
+    import remote
+    pts = {} if dry else remote.load_points()
+    tmp_dir = HERE / "tmp"
+    if not str(tmp_dir).isascii():  # リモートで日本語を入力しないよう、英数字だけの場所にする
+        tmp_dir = Path(r"C:\fv_tmp")
+    tmp_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    rm = remote.Remote(cfg, dry)
+    rm.connect()
     pdfs = []
-    with PdfPrinter(cfg.get("pdf_printer"), dry):
+    try:
+        n = 0
         for fac in cfg["facilities"]:
-            lnk = find_on_desktop(cfg, cfg["shortcuts"][fac])
-            log.info("■ %s 起動: %s", fac, lnk)
-            if not dry:
-                os.startfile(str(lnk))  # type: ignore[attr-defined]
-            robot.run("launch", {"館": fac})
+            log.info("■ %s", fac)
+            jobs = []
             for s, e in periods(cfg, today):
                 for cat in cfg["categories"]:
-                    ctx = {
+                    n += 1
+                    jobs.append({
                         "館": fac, "区分": cat, "実行日": f"{today:%Y%m%d}",
-                        "開始年": s.year, "開始月": s.month, "終了年": e.year, "終了月": e.month,
                         "開始年月": f"{s:%Y%m}", "終了年月": f"{e:%Y%m}",
                         "開始年月短": f"{s:%y%m}", "終了年月短": f"{e:%y%m}",
-                    }
-                    dest = out_dir / fill(cfg["pdf_name"], ctx)
-                    robot.run("run_report", ctx, dest=dest)
-                    pdfs.append(dest)
-            robot.run("close_facility", {"館": fac})
+                        "tmp_name": f"fv_{today:%Y%m%d}_{n:02d}.pdf",
+                    })
+            if not dry and fac not in pts:
+                raise KeyError(f"points.yaml に {fac} の位置がありません（2_クリック位置の記録.bat を実行してください）")
+            remote.run_facility(rm, pts.get(fac, {}), fac, jobs, tmp_dir) if not dry else \
+                [log.info("  %s %s %s〜", fac, j["区分"], j["開始年月短"]) for j in jobs]
+            for j in jobs:  # 作業用の名前 → 正式な名前で保存先へ
+                dest = out_dir / fill(cfg["pdf_name"], j)
+                if not dry:
+                    if dest.exists():
+                        dest.unlink()
+                    (tmp_dir / j["tmp_name"]).replace(dest)
+                log.info("  → %s", dest.name)
+                pdfs.append(dest)
+    finally:
+        rm.disconnect()
     return pdfs
 
 
@@ -349,10 +269,13 @@ def main():
     ap.add_argument("--pdf-dir", help="--excel-only で読むPDFのフォルダ（省略時は保存先フォルダ）")
     ap.add_argument("--excel", help="集計表エクセルを直接指定")
     ap.add_argument("--date", help="実行日 YYYY-MM-DD（テスト用）")
+    ap.add_argument("--only", help="この館だけ実行（テスト用） 例: --only 千年亭")
     args = ap.parse_args()
 
     cfg = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
     dry = args.dry_run or cfg.get("dry_run", False)
+    if args.only:
+        cfg["facilities"] = [args.only]
     today = dt.date.fromisoformat(args.date) if args.date else dt.date.today()
     out_dir = find_on_desktop(cfg, cfg["paths"]["output_folder"], is_dir=True)
 
