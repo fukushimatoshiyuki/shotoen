@@ -177,9 +177,9 @@ class Remote:
             raise RuntimeError(f"{name} のチェックを {'ON' if on else 'OFF'} にできません（クリック位置を記録し直してください）")
 
 
-def run_facility(rm: Remote, pts: dict, fac: str, jobs: list[dict], tmp_dir: Path):
+def run_facility(rm: Remote, p: dict, fac: str, jobs: list[dict], tmp_dir: Path):
     """1館分: 起動 → 31 → (年月・区分ごとに) 印刷 → PDF保存 → 終了"""
-    r, p = rm.r, pts[fac]
+    r = rm.r
     rm.focus()
     rm.click(p["アイコン"], double=True, name=f"{fac}アイコン")
     rm.wait("menu")
